@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 
+import numpy as np
+
 from src.utils.algo.ISolver import City, ISolver, TSPResult
 
 #: Up to this many cities to visit (start excluded), the exact Held-Karp solver is fast enough (< 1 s).
@@ -23,10 +25,14 @@ def solve_tsp(
     start_index: int = 0,
     back_to_start: bool = False,
     visited: Collection[str] = (),
+    matrix: np.ndarray | None = None,
 ) -> TSPResult:
-    """Solve with the best solver for the instance size."""
+    """Solve with the best solver for the instance size.
+
+    :param matrix: optional distances replacing the Euclidean ones (see :class:`ISolver`).
+    """
     remaining = len(cities) - len(set(visited))
-    return best_solver(remaining)(cities).solve(start_index, back_to_start, visited)
+    return best_solver(remaining)(cities, matrix=matrix).solve(start_index, back_to_start, visited)
 
 
 __all__ = ["EXACT_LIMIT", "City", "ISolver", "TSPResult", "best_solver", "solve_tsp"]

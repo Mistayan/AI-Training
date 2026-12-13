@@ -1,0 +1,20 @@
+# Local virtual arena: mosquitto broker + arena server.
+#   docker compose up --build
+# Bots on the host then use BROKERADDRESS=127.0.0.1 BROKERPORT=1883 ARENA=arena (any USERNAME/PASSWORD).
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"   # localhost only; remove the IP to expose it on your network
+    volumes:
+      - ./arena/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  arena:
+    build:
+      context: .
+      dockerfile: arena/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    command: ["--host", "mosquitto", "--advertise", "127.0.0.1", "-v", "--mode", "combat", "--dummies", "2"]
