@@ -1,82 +1,102 @@
-from typing import List, Tuple
+"""Graph helpers: entities as networkx nodes, path lengths, and combat features extracted from a graph."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 import networkx as nx
-import numpy as np
-from networkx import Graph
 
+from src.bot_de_combat.training import features, heuristic_decision
 from src.utils.mapping.arrays import get_city_pairs_distances
 from src.utils.metrics import measure_perf
 
+logger = logging.getLogger(__name__)
 
-def path_total_distance(graph: nx.Graph, path: List[str], start_index: int = 0, end_index: int = -1) -> float:
+Entity = tuple[str, int, int]
+"""``(name, x, y)``."""
+
+
+def path_total_distance(graph: nx.Graph, path: Sequence[str], start_index: int = 0, end_index: int = -1) -> float:
     """
-    Compute the total distance of a given path in a weighted graph.
+    Total distance of ``path`` (node labels) in a graph whose edges carry a ``distance`` attribute.
 
-    :param graph: the graph
-    :param path: the path as a list of node labels
-    :param start_index: the index of the starting node (default 0)
-    :param end_index: the index of the end node (default -1, i.e., the last node in the path)
-    :return: the total distance of the path
+    :param start_index: index of the first node (default 0)
+    :param end_index: index of the last node (default -1: the last node of the path)
+    :raises KeyError: if two consecutive nodes are not connected
     """
     if end_index == -1:
         end_index = len(path) - 1
-
-    dist = 0.0
-    for i in range(start_index, end_index):
-        curr_node = path[i]
-        next_node = path[i + 1]
-        dist += graph.edges[curr_node, next_node]['distance']
-
-    return dist
+    return float(sum(graph.edges[path[i], path[i + 1]]["distance"] for i in range(start_index, end_index)))
 
 
 @measure_perf
-def entities_to_graph(entities, pairs=None, with_edges=True) -> Graph:
+def entities_to_graph(
+    entities: Iterable[Entity],
+    pairs: Mapping[tuple[str, str], float] | None = None,
+    with_edges: bool = True,
+) -> nx.Graph:
+    """
+    One node per entity (attribute ``pos = (x, y)``) and, if ``with_edges``, one edge per pair with a ``distance``.
+
+    :param pairs: precomputed ``{(name_a, name_b): distance}``; computed from ``entities`` when omitted.
+    """
+    entities = list(entities)
     graph = nx.Graph()
-    pairs = pairs or get_city_pairs_distances(entities) if with_edges else None
     for name, *coords in entities:
         graph.add_node(name, pos=tuple(coords))
     if with_edges:
-        for pair, dist in pairs.items():
-            graph.add_edge(pair[0], pair[1], distance=dist)
+        for (a, b), dist in (pairs or get_city_pairs_distances(entities)).items():
+            graph.add_edge(a, b, distance=dist)
     return graph
 
 
-def on_same_axis(me_pos, other_pos):
-    return me_pos[0] == other_pos[0] or \
-        me_pos[1] == other_pos[1]
+def on_same_axis(me_pos: Sequence[float], other_pos: Sequence[float]) -> bool:
+    """True if both positions share a column or a row."""
+    return me_pos[0] == other_pos[0] or me_pos[1] == other_pos[1]
+
+
+def _find_me(graph: nx.Graph) -> dict[str, Any]:
+    for node in graph.nodes.values():
+        if node.get("type") == "me":
+            return node
+    for name, node in graph.nodes.items():
+        if str(name).upper().startswith("ME"):
+            return node
+    raise ValueError("The graph has no 'me' node (type='me' or a name starting with 'ME')")
+
+
+def _as_arena_dict(node: Mapping[str, Any], full_state: bool = False) -> dict[str, Any]:
+    x, y = node["pos"]
+    return {
+        "x": x,
+        "y": y,
+        "life": None if full_state else node.get("life"),
+        "ammo": None if full_state else node.get("ammo"),
+        "dir": node.get("dir"),
+    }
 
 
 @measure_perf
-def extract_graph_features(graph: Graph, compare_to_me=True) -> Tuple[List[List[float]], List[str]]:
-    # extract features and labels
-    features = []
-    labels = []
-    if compare_to_me:
-        me = graph.nodes["ME1"]
-        print(f"ME1 : {me}")
-        me_pos = np.array(me['pos'])
-    for n, node in graph.nodes.items():
-        if node.get('type') == "bot":
-            # extract features
-            dist = node['distance']
-            ammo = node['ammo']
-            life = node['life']
-            fear_factor = node['fear_factor']
-            features.append([dist, ammo, life])
+def extract_graph_features(graph: nx.Graph, compare_to_me: bool = True) -> tuple[list[list[float]], list[str]]:
+    """
+    Features and heuristic labels for every ``type == "bot"`` node, relative to the graph's "me" node.
 
-            # label as FLEE or ENGAGE based on some criteria
-            if life < 20 and ammo >= 90 and dist < 10 or \
-                    life <= 10 and dist <= 8 and compare_to_me and \
-                    on_same_axis(me_pos, node['pos']):
-                label = "EGGS-Terminate"
-            elif fear_factor > .55 or life > 50:
-                label = "FLEE"
-            elif fear_factor < .70 and life <= 40:
-                label = "Potential"
-            elif fear_factor <= .18:
-                label = "EGGS-Terminate"
-            else:
-                label = "NOPE"
-            labels.append(label)
-    return features, labels
+    Features follow :data:`src.bot_de_combat.training.FEATURE_NAMES`; labels are
+    :func:`~src.bot_de_combat.training.heuristic_decision` values (``"flee"``, ``"attack"``, ...).
+
+    :param compare_to_me: use the me node's ``life`` / ``ammo``; if False, assume we are at full life and ammo.
+    :raises ValueError: if the graph has no "me" node.
+    """
+    me = _as_arena_dict(_find_me(graph), full_state=not compare_to_me)
+    feats: list[list[float]] = []
+    labels: list[str] = []
+    for node in graph.nodes.values():
+        if node.get("type") != "bot":
+            continue
+        enemy = _as_arena_dict(node)
+        feats.append(features(me, enemy))
+        labels.append(heuristic_decision(me, enemy).value)
+    logger.debug("Extracted %d samples from the graph", len(labels))
+    return feats, labels

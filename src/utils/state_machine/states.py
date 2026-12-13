@@ -1,88 +1,103 @@
+"""State base classes used by :class:`~src.utils.state_machine.state_machine.StateMachine`."""
+
+from __future__ import annotations
+
 import logging
 from abc import ABC, abstractmethod
 from enum import Enum
+from typing import TYPE_CHECKING, Any, ClassVar
+
+if TYPE_CHECKING:
+    from src.utils.state_machine.state_machine import StateMachine
+
+__all__ = ["AbcState", "BaseStateEnum", "IState", "MemoryState", "StateRef"]
 
 
 class BaseStateEnum(Enum):
-    """ Base Enum for States to be."""
-    ...
+    """Base enum for state registries: each member's value is an ``AbcState`` subclass."""
 
 
 class IState(ABC):
-    """Base methods that your Implementations of `IState` must implement"""
+    """Minimal state interface."""
+
     @abstractmethod
-    def handle(self, *args):
-        """
-        What operations does this state have to perform in order to accomplish its objective ?
-        Implement this method in a named State(BaseState)
-        """
-        ...
+    def handle(self, agent: Any) -> None:
+        """Perform this state's action on ``agent`` (the machine's context)."""
 
 
 class AbcState(IState, ABC):
-    """
-    To be used in a StateMachine
-    Must be overridden to implement handle method.
+    """Base state bound to a :class:`StateMachine`.
+
+    Subclasses implement :meth:`handle` and may override :meth:`on_enter` / :meth:`on_exit`.
+    ``transitions`` restricts the states this one may switch to (``None`` = any registered state).
     """
 
-    def __init__(self, context):
-        """
-        Args:
-            context: Le contexte (Agent dans notre cas) sur lequel notre state machine agira.
-            Les états contenus dans le State Machine effectueront des actions sur ce contexte. (dans votre implémentation  de handle())
-        """
+    transitions: ClassVar[frozenset[type[AbcState]] | None] = None
+
+    def __init__(self, machine: StateMachine | None = None) -> None:
         super().__init__()
-        self._log = logging.getLogger(self.__class__.__name__)
-        self.__context = context
+        self._log = logging.getLogger(f"{__name__}.{type(self).__name__}")
+        self._machine: StateMachine | None = machine
 
-    def switch_state(self, state):
-        """
-        Demande au context (State Machine) de changer d'état.
-        C'est à l'état de base de faire cette demande, afin de pouvoir changer de comportement.
-        """
-        self._log.debug(f"Switching state to : {state}")
-        self.__context.set_actual_state(state)
+    @property
+    def machine(self) -> StateMachine:
+        """The owning machine; ``RuntimeError`` if not bound yet."""
+        if self._machine is None:
+            raise RuntimeError(f"{type(self).__name__} is not bound to a state machine")
+        return self._machine
 
-    def set_context(self, other):
-        """ Défini le context (State Machine) lié à l'état, afin de pouvoir demander à celui-ci """
-        self._log.debug(f"Setting {self.__class__.__name__}'s context to {other.__class__.__name__}")
-        self.__context = other
+    def set_context(self, machine: StateMachine) -> None:
+        """Bind this state to ``machine`` (kept for compatibility; called by ``StateMachine.add_state``)."""
+        self._log.debug("Binding %s to %s", type(self).__name__, type(machine).__name__)
+        self._machine = machine
+
+    def switch_state(self, state: StateRef) -> None:
+        """Ask the machine to switch to ``state`` (a state class or a ``BaseStateEnum`` member)."""
+        self._log.debug("Switching state to %s", state)
+        self.machine.set_actual_state(state)
+
+    def on_enter(self, agent: Any) -> None:
+        """Called when the machine enters this state. Default: no-op."""
+
+    def on_exit(self, agent: Any) -> None:
+        """Called when the machine leaves this state. Default: no-op."""
+
+    @abstractmethod
+    def handle(self, agent: Any) -> None:
+        """Perform this state's action on ``agent``."""
 
 
 class MemoryState(AbcState, ABC):
+    """State that can wait for a ``refresh`` after sending an action to the game server.
+
+    ``handle()`` implementations check :attr:`wait`, call :meth:`performed` after acting,
+    and something external calls :meth:`refresh` when the next action may be sent.
     """
-    Ajoute la possibilité de rester en attente d'un evenement 'refresh',
-    une fois que l'action a été envoyée au serveur de jeu.
-    Cela nous permet d'économiser les ressources de traitements locaux, comme sur le serveur.
-    """
-    def __init__(self, context):
-        super().__init__(context)
-        self.__wait = False
+
+    def __init__(self, machine: StateMachine | None = None) -> None:
+        super().__init__(machine)
+        self._wait = False
 
     @property
-    def wait(self):
-        """
-        Le State est-il en attente d'un refresh ?
-        Implémentez la logique dans le handle() de votre état, pour savoir si il est en attente.
-        """
-        return self.__wait
+    def wait(self) -> bool:
+        """True while the state is waiting for a refresh."""
+        return self._wait
 
-    def refresh(self):
-        """
-        Informe l'état qu'il devra effectuer un action lors du prochain cycle
-        Implémentez la logique dans le handle() de votre état, pour contrôler l'attente de l'état.
-        """
-        self._log.info("Refreshing. Next action will be performed")
-        self.__wait = False
+    def refresh(self) -> None:
+        """Allow the next action to be performed."""
+        self._log.debug("Refreshing: next action will be performed")
+        self._wait = False
 
-    def performed(self):
-        """
-        Implémentez la logique dans le handle() de votre état, pour le mettre en attente.
-        """
+    def performed(self) -> None:
+        """Mark the action as sent; wait for a refresh."""
         self._log.debug("Performed action, awaiting refresh")
-        self.__wait = True
+        self._wait = True
 
-    def switch_state(self, new_state):
-        # Ensure the next action will be performed. Since we leave the current state, we except next state's switch to perform its actions.
+    def switch_state(self, state: StateRef) -> None:
+        """Refresh first, so this state acts immediately when re-entered, then switch."""
         self.refresh()
-        super().switch_state(new_state)
+        super().switch_state(state)
+
+
+StateRef = type[AbcState] | BaseStateEnum
+"""A state class, or a ``BaseStateEnum`` member whose value is a state class."""
