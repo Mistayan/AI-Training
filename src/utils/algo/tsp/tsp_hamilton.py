@@ -1,4 +1,4 @@
-from typing import List, Tuple, Set
+from typing import List, Set, Tuple
 
 import networkx as nx
 
