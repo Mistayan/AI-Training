@@ -88,7 +88,7 @@ class StateMachineError(RuntimeError); class UnknownStateError(StateMachineError
 class InvalidTransitionError(StateMachineError)
 class StateMachine:
     def __init__(self, context: object | None = None, history_size: int = 32) -> None
-    def set_context(self, context) -> None
+    def set_context(self, context) -> None   # also runs on_enter of the current state if it never ran
     context (property)
     def add_state(self, state: AbcState) -> None        # ValueError if a state of the same class is registered
     def set_actual_state(self, state: StateRef) -> None
@@ -185,6 +185,18 @@ Game rules (one `tick()` every `tick_seconds`, default 0.1 s):
    order (1 = first), `score` = `1000 // rank`. Players do not collide in race mode.
 5. Combat mode: players spawn on random free tiles; `score = 100 × nKill + 10 × nHit received by others`; `rank` by
    score. The last player alive wins when `respawn` is false.
+
+Rule details settled while implementing the engine:
+- If a request has both `x`/`y` and `dx`/`dy`, `dx`/`dy` wins. A missing `x` or `y` keeps the current coordinate; a
+  missing `dx`/`dy` is 0. `dx`/`dy` is relative to the position at tick time.
+- `x`/`y` outside the grid is ignored. `dx`/`dy` may point off the grid, which ends in a border collision.
+- A `dir` request turns the player without using up the tick.
+- A non-empty fire point list means `fire = true`, an empty one `false`; lists over 10 000 entries are ignored.
+- START can be checked last: entering it checks it and finishes the race at once if every checkpoint is then checked.
+  `rank` and `score` stay 0 until the race is finished.
+- Combat ranking: ties share a rank (1, 2, 2, 4). Without respawn, the last survivor gets `info = "you win"`.
+- `die` is a suicide with no killer. In race mode a respawn puts the player back on START.
+- `dtCreated` = tick of arrival, `robotId` = `"_"`, `team`/`profile` = 0, default `led` = white, `vx`/`vy` = last step.
 
 ```python
 # arena/engine.py — pure Python, no I/O, deterministic for a given seed

@@ -1,71 +1,58 @@
+"""Exhaustive TSP solver: the reference implementation the other solvers are tested against."""
+
+from __future__ import annotations
+
 import itertools
-from typing import List, Tuple
+import logging
 
 from src.utils.algo.ISolver import ISolver
-from src.utils.mapping.arrays import distances
-from src.utils.metrics import measure_perf
+
+logger = logging.getLogger(__name__)
+
+MAX_TARGETS = 10
+"""Largest number of targets accepted (10! = 3 628 800 orders)."""
 
 
-class TSP(ISolver):
-    """The Shortest Path
-    Compute all possible paths, given their distances and find the fastest
+class BruteForceSolver(ISolver):
+    """Try every order of the targets and keep the shortest.
 
-    Distances matrice may be used to train an AI model.
+    Only the ``(n - 1)!`` orders of the cities other than the start are enumerated. For a
+    closed tour, a tour and its reverse have the same length, so only orders with
+    ``perm[0] <= perm[-1]`` are measured.
 
-    >>> shortest_path, distance = TSP(cities=list()).solve(start_index=0, end=0, back_to_start=False)
+    >>> BruteForceSolver([("A", 0, 0), ("B", 3, 0), ("C", 3, 4)]).solve().path
+    ('A', 'B', 'C')
     """
 
-    def __init__(self, cities: List[Tuple[str, int, int]]):
+    exact = True
+
+    def _solve_indices(self, start: int, targets: list[int], back_to_start: bool) -> list[int]:
+        """Return ``[start, *best_order]`` by exhaustive search.
+
+        :raises ValueError: if there are more than :data:`MAX_TARGETS` targets.
         """
-        Compute all possible distances between entities given for future uses
-        :param cities: cities to explore, with coordinates
-        """
-        self.__cities = cities
-        self.__size = len(cities)
+        if len(targets) > MAX_TARGETS:
+            raise ValueError(
+                f"BruteForceSolver accepts at most {MAX_TARGETS} targets, got {len(targets)}; "
+                "use HeldKarpSolver or solve_tsp() for larger instances"
+            )
+        dist: list[list[float]] = self._matrix.tolist()
+        best_order: tuple[int, ...] = tuple(targets)
+        best_length = float("inf")
+        for perm in itertools.permutations(targets):
+            if back_to_start and perm[0] > perm[-1]:
+                continue  # its reverse is measured instead
+            length = dist[start][perm[0]]
+            for a, b in itertools.pairwise(perm):
+                length += dist[a][b]
+            if back_to_start:
+                length += dist[perm[-1]][start]
+            if length < best_length:
+                best_length = length
+                best_order = perm
+        logger.debug("best length %s for %d targets", best_length, len(targets))
+        return [start, *best_order]
 
-        # Set an empty 2D numpy array, from cities length
-        self.__distances = distances(cities)
 
-    @property
-    def distances(self):
-        return self.__distances.copy()
-
-    @measure_perf
-    def solve(self, start_index: int = 0, end: int = 0, back_to_start=False):
-        """
-        Compute the fastest path from permutations of the cities indexes
-
-        Skip paths that doesn't start with starting city and process those that does
-
-        :param start_index: index of the city to start from
-        :param end: index of the city to end to (leave empty to find the fastest path of all) # NO IMPLEMENTED
-        :param back_to_start: do you require to go back from where you came ?
-        :return: a Tuple containing 'the fastest path' and its 'distance'
-        """
-        best_path = None
-        best_dist = float("inf")
-        dist_dict = {}
-        # for EVERY possible path
-        for path in itertools.permutations(range(self.__size)):
-            # if it doesn't start with the wanted city, skip (most of possible paths)
-            if path[0] != start_index:
-                continue
-
-            # calculate optimal distance to travel
-            # Calculations optimized at the cost of a bit of memory => save previously encountered tuple of cities dists
-            dist = 0
-            for i in range(self.__size - 1):
-                path_tuple = (path[i], path[i + 1])
-                if path_tuple in dist_dict:
-                    dist += dist_dict[path_tuple]
-                else:
-                    distance = self.__distances[path[i]][path[i + 1]]
-                    dist += distance
-                    dist_dict[path_tuple] = distance
-
-            dist += back_to_start * self.__distances[path[-1]][path[0]]
-
-            if dist < best_dist:
-                best_path = path
-                best_dist = dist
-        return [self.__cities[_][0] for _ in best_path], best_dist
+TSP = BruteForceSolver
+"""Backward-compatible alias."""
