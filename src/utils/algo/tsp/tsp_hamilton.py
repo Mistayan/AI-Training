@@ -32,14 +32,16 @@ class HamiltonianSolver(ISolver):
 
     exact = False
 
-    def __init__(self, cities: Sequence[City], max_passes: int | None = None) -> None:
+    def __init__(
+        self, cities: Sequence[City], max_passes: int | None = None, matrix: np.ndarray | None = None
+    ) -> None:
         """
         :param cities: the cities to visit.
         :param max_passes: maximum number of improving moves applied by the local search
             (``None``: until no improving move remains).
         :raises ValueError: if ``max_passes`` is negative.
         """
-        super().__init__(cities)
+        super().__init__(cities, matrix)
         if max_passes is not None and max_passes < 0:
             raise ValueError(f"max_passes must be >= 0, got {max_passes}")
         self._max_passes = max_passes

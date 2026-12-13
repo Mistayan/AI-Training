@@ -6,6 +6,7 @@ import itertools
 import random
 import time
 
+import numpy as np
 import pytest
 
 from src.utils.algo.ISolver import City, tour_length
@@ -103,3 +104,18 @@ def test_timing_m14() -> None:
     result = solver.solve(back_to_start=True)
     assert time.perf_counter() - t0 < 3.0
     _check_path(result.path, cities, 0, True)
+
+
+def test_custom_matrix_changes_the_optimum() -> None:
+    """A grid metric (e.g. walls) can make the Euclidean-optimal order wrong."""
+    from src.utils.algo.tsp import solve_tsp
+
+    cities = [("s", 0, 0), ("a", 1, 0), ("b", 2, 0)]
+    # Pretend a wall makes s->a very long, while s->b->a is cheap.
+    matrix = np.array([[0, 10, 2], [10, 0, 1], [2, 1, 0]], dtype=float)
+    assert solve_tsp(cities).path == ("s", "a", "b")
+    assert solve_tsp(cities, matrix=matrix).path == ("s", "b", "a")
+    with pytest.raises(ValueError, match="symmetric"):
+        solve_tsp(cities, matrix=np.array([[0, 1, 2], [3, 0, 1], [2, 1, 0]], dtype=float))
+    with pytest.raises(ValueError, match="finite"):
+        solve_tsp(cities, matrix=np.array([[0, np.inf, 2], [np.inf, 0, 1], [2, 1, 0]]))

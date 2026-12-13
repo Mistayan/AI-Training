@@ -38,6 +38,17 @@ def tour_length(matrix: np.ndarray, order: Sequence[int]) -> float:
     return float(sum(matrix[a, b] for a, b in itertools.pairwise(order)))
 
 
+def _checked(matrix: np.ndarray, n: int) -> np.ndarray:
+    m = np.array(matrix, dtype=float)
+    if m.shape != (n, n):
+        raise ValueError(f"matrix must be {n}x{n}, got {m.shape}")
+    if not np.isfinite(m).all() or (m < 0).any():
+        raise ValueError("matrix must be finite and non-negative (unreachable cities cannot be visited)")
+    if not np.allclose(m, m.T) or not np.allclose(np.diag(m), 0):
+        raise ValueError("matrix must be symmetric with a zero diagonal")
+    return m
+
+
 class ISolver(ABC):
     """Base class of the TSP solvers.
 
@@ -48,7 +59,13 @@ class ISolver(ABC):
     #: True when the solver always returns a shortest tour.
     exact: bool = False
 
-    def __init__(self, cities: Sequence[City]) -> None:
+    def __init__(self, cities: Sequence[City], matrix: np.ndarray | None = None) -> None:
+        """
+        :param cities: the cities to visit.
+        :param matrix: optional ``n × n`` distances to use instead of Euclidean ones, e.g. shortest
+            path lengths on a grid with walls. Must be symmetric, finite, non-negative, zero on the diagonal.
+        :raises ValueError: on empty cities, duplicate names or an invalid matrix.
+        """
         if not cities:
             raise ValueError("cities must not be empty")
         names = [c[0] for c in cities]
@@ -56,7 +73,7 @@ class ISolver(ABC):
             raise ValueError(f"city names must be unique: {names}")
         self._log = logging.getLogger(type(self).__name__)
         self._cities: tuple[City, ...] = tuple(cities)
-        self._matrix: np.ndarray = distance_matrix(self._cities)
+        self._matrix: np.ndarray = distance_matrix(self._cities) if matrix is None else _checked(matrix, len(cities))
 
     @property
     def cities(self) -> tuple[City, ...]:
