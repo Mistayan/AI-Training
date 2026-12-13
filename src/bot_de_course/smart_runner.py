@@ -1,45 +1,40 @@
+"""Race agent following the shortest tour (TSP on grid path lengths)."""
+
+from __future__ import annotations
+
 import logging
 
-from typing_extensions import override
-
-from src.bot_de_course.runner_agent import RunnerAgent
-from src.bot_de_course.state_machine_config import RunnerStateEnum
+from config import Settings
+from src.bot_de_course.runner_agent import RunnerAgent, plan_route
+from src.bot_de_course.state_machine_config import TurnMode
 from src.utils.algo.ISolver import ISolver
-from src.utils.algo.tsp.tsp_hamilton import HamiltonianSolver
-from src.utils.pytactx.pytactx_utils import get_city_tuple
-from src.utils.state_machine import EasyStateMachine
+
+__all__ = ["SmartRunner"]
+
+_log = logging.getLogger(__name__)
 
 
 class SmartRunner(RunnerAgent):
-    def __init__(self, myId: str = None):
-        print("init Smart Runner")
-        super().__init__(myId)
-        self.__log = logging.getLogger(self.__class__.__name__)
-        self.__log.addHandler(logging.NullHandler())
+    """:class:`RunnerAgent` whose route is the shortest closed tour from START (see :func:`plan_route`)."""
 
-    @override
-    def init_path(self, solver: ISolver.__class__ = None):
-        self.__log.info(f"Using solver : {solver.__name__}")
+    def __init__(
+        self,
+        id: str | None = None,
+        settings: Settings | None = None,
+        *,
+        solver: type[ISolver] | None = None,
+        turn_mode: TurnMode = TurnMode.COMBINED,
+        wait_arena: bool = True,
+    ) -> None:
+        """
+        :param solver: TSP solver class; default: the best one for the size (exact up to 13 checkpoints).
+        :raises UnreachableCheckpointError: if a checkpoint cannot be reached on the arena map.
+        """
+        self._solver = solver
+        super().__init__(id, settings, turn_mode=turn_mode, wait_arena=wait_arena)
+
+    def init_path(self, solver: type[ISolver] | None = None) -> None:
+        """(Re)compute the tour, with ``solver`` if given (it then becomes the default)."""
         self._solver = solver or self._solver
-        self._path, dist = solver(cities=self._cities).solve(start_index=0, back_to_start=True, visited=self._visited)
-        if hasattr(self, '_path_iter'):
-            self.__log.warning("Path changed, resetting iterator")
-            self._path_iter = iter(self._path)
-        self.set_target(get_city_tuple(self._path[0], self._cities)) # init path smart
-        self.__log.info(f"Done processing paths\nFastest found: {self._path} with a total distance of {dist}")
-
-
-if __name__ == '__main__':
-    import coloredlogs
-
-    coloredlogs.install(logging.INFO, propagate=False)
-    agent = SmartRunner()
-    agent.init_path(solver=HamiltonianSolver)
-    agent_state_machine = EasyStateMachine(initial_state=RunnerStateEnum.ORIENTATE,
-                                           states=[RunnerStateEnum.ORIENTATE.value,
-                                                   RunnerStateEnum.DELIVER.value,
-                                                   RunnerStateEnum.UNSTUCK.value,
-                                                   ]
-                                           )
-    agent.set_state_machine(agent_state_machine)
-    agent.go()
+        _log.info("Using solver: %s", self._solver.__name__ if self._solver else "auto")
+        self._route = plan_route(self._checkpoints, self.known_grid, self._solver)

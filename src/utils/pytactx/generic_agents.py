@@ -1,143 +1,147 @@
-import copy
-import logging
-from abc import ABC, abstractmethod
-from time import time, sleep
-from typing import Tuple, Any
+"""Base classes of the bots, on top of :class:`pytactx.agent.Agent`.
 
-from pytactx import env
-from pytactx.agent import Agent
-from src.utils.state_machine import BaseStateEnum, StateMachine
+- :class:`BaseAgent` connects with explicit :class:`config.Settings` (never prompts) and runs the update loop.
+- :class:`StateAgent` lets a :class:`StateMachine` decide what to do on every update.
+- :class:`TargetAgent` adds a current target and the list of visited targets (race, mazes...).
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any
+
+from config import Settings
+from src.utils.algo.ISolver import City
+from src.utils.pytactx.safe_import import import_pytactx
+from src.utils.state_machine import StateMachine
+
+_log = logging.getLogger(__name__)
+
+Agent = import_pytactx("pytactx.agent").Agent
+
+#: pytactx uploads the sources found next to a ``main.py`` up to 3 folders above ``sourcesdir``.
+#: Pointing it at this package (no ``main.py`` around) means nothing is uploaded.
+_NO_SOURCES_DIR = str(Path(__file__).resolve().parent)
 
 
 class BaseAgent(Agent):
-    """
-    An Agent connected to the arena
-    """
+    """An agent connected to the arena described by ``settings``."""
 
-    def __init__(self, id: str):
+    def __init__(self, id: str | None = None, settings: Settings | None = None, *, wait_arena: bool = True) -> None:
         """
-        Initialise the Agent and connect to the server.
-        Then, prepare the property __state_machine, that will hold the StateMachine, controlling the Agent's behaviors.
-
-        Do not forget to use `set_state_machine(StateMachine)` for it to work !
-
-        Args:
-            (optional) id: the name of the agent in the arena's ACLs
-                            should be defined in .env file. But this is a simple way to override it.
+        :param id: player name; overrides ``settings.robot_id``.
+        :param settings: connection settings; default :meth:`Settings.from_env` (``.env`` + environment).
+        :param wait_arena: block until the arena sent its first state.
+        :raises config.ConfigError: if settings are missing.
         """
-        self.__log = logging.getLogger(self.__class__.__name__)
-        self.__log.info("Connecting ...")
-        super().__init__(id or env.ROBOTID,
-                         env.ARENA,
-                         env.USERNAME,
-                         env.PASSWORD,
-                         env.BROKERADDRESS,
-                         env.BROKERPORT,
-                         env.VERBOSITY)
-        self.__log.info("OK")
+        settings = settings or Settings.from_env()
+        if id:
+            settings = settings.with_robot_id(id)
+        self.settings = settings
+        self._running = False
+        _log.info("Connecting %s to %s:%s (arena %s)", settings.robot_id, settings.broker_address,
+                  settings.broker_port, settings.arena)
+        super().__init__(
+            playerId=settings.robot_id,
+            arena=settings.arena,
+            username=settings.username,
+            password=settings.password,
+            server=settings.broker_address,
+            port=settings.broker_port,
+            imgOutputPath=None,
+            autoconnect=True,
+            waitArenaConnection=wait_arena,
+            verbosity=settings.verbosity,
+            robotId="_",
+            welcomePrint=False,
+            sourcesdir=_NO_SOURCES_DIR,
+        )
 
-    def _onUpdated(self, *args, **kwargs):
-        """ Every time self.update() is used !
-        Signals the state machine to handle its current state to perform its action
-        """
-        # add your code here !
-        self.lookAt((self.dir + 1) % 4) # exemple
+    @property
+    def running(self) -> bool:
+        return self._running
 
-        # use super() at the end.
-        super()._onUpdated(*args, **kwargs)
-        # any code below might be overwritten on next loop
+    def go(self, max_updates: int | None = None, period: float = 0.1) -> None:
+        """Call :meth:`update` every ``period`` seconds until the agent dies, is disconnected,
+        :meth:`stop` is called, or ``max_updates`` updates were made."""
+        self._running = True
+        count = 0
+        try:
+            while self._running and self.life > 0 and self.isConnectedToArena():
+                if max_updates is not None and count >= max_updates:
+                    break
+                started = time.monotonic()
+                self.update(False)
+                count += 1
+                time.sleep(max(0.0, period - (time.monotonic() - started)))
+        finally:
+            self._running = False
+        _log.info("%s stopped after %d updates (life=%s)", self.settings.robot_id, count, self.life)
 
-    def go(self):
-        while self.life > 0 and self.isConnectedToArena():
-            self.update(False)
-            sleep(0.1)
+    def stop(self) -> None:
+        """Ask :meth:`go` to return after the current update."""
+        self._running = False
 
 
 class StateAgent(BaseAgent, ABC):
-    """
-    An Agent having a StateMachine to control the behaviors.
+    """An agent whose behaviour is a :class:`StateMachine`; call :meth:`set_state_machine` before :meth:`go`."""
 
-    This way, it is easier to maintain each state and their transitions.
+    def __init__(self, id: str | None = None, settings: Settings | None = None, *, wait_arena: bool = True) -> None:
+        self._state_machine: StateMachine | None = None
+        super().__init__(id, settings, wait_arena=wait_arena)
 
-    It will also be more maintainable, since you will want to improve your bot's capabilities as you go.
-    """
+    @property
+    def state_machine(self) -> StateMachine | None:
+        return self._state_machine
 
-    def __init__(self, id: str):
-        """
-        Initialise the Agent and connect to the server.
-        Then, prepare the property __state_machine, that will hold the StateMachine, controlling the Agent's behaviors.
-
-        Do not forget to use `set_state_machine(StateMachine)` for it to work !
-
-        Args:
-            (optional) id: the name of the agent in the arena's ACLs
-                            should be defined in .env file. But this is a simple way to override it.
-        """
-        self.__log = logging.getLogger(self.__class__.__name__)
-        self.__log.info("Connecting ...")
-        super().__init__(id)
-        self.__log.info("OK")
-        self.__state_machine: StateMachine = None
-
-    def set_state_machine(self, state_machine: StateMachine):
-        """
-        Defines the StateMachine that will be used control the Agent's behaviors.
-        This StateMachine must be initialised with an initial state, and some behaviors (States) implementations.
-
-        Initialises the context for the state machine. ( it will be passed to states, using handle() method )
-        """
-        if not state_machine or not isinstance(state_machine, StateMachine):
-            raise ValueError("state_machine must be a StateMachine")
-        self.__log.debug("Setting state Machine")
-        self.__state_machine = state_machine
+    def set_state_machine(self, state_machine: StateMachine) -> None:
+        """Use ``state_machine`` to drive this agent (it becomes the machine's context)."""
+        if not isinstance(state_machine, StateMachine):
+            raise TypeError(f"expected a StateMachine, got {type(state_machine).__name__}")
+        self._state_machine = state_machine
         state_machine.set_context(self)
 
-    # @measure_perf
-    def _onUpdated(self, *args, **kwargs):
-        """ Every time self.update() is used !
-        Signals the state machine to handle its current state to perform its action
+    def _onUpdated(self, *args: Any, **kwargs: Any) -> None:
+        """Called by pytactx on every :meth:`update`: let the current state act, then send the requests.
+
+        pytactx's own ``_onUpdated`` flushes the request buffer, so it must run after the state machine.
         """
-        self.__state_machine.handle()
-        super(Agent)._onUpdated(*args, **kwargs)
+        if self._state_machine is not None and self._state_machine.actual_state is not None:
+            self._state_machine.handle()
+        super()._onUpdated(*args, **kwargs)
 
 
 class TargetAgent(StateAgent, ABC):
-    """
-    A "Target Agent" means that the agent you are going to build has location-based behaviors
-    Use this class for TSP, Labyrinths, moving to specified coordinates
-    """
+    """An agent with location-based behaviours: it walks towards ``current_target`` and remembers visits."""
 
-    def __init__(self, id: str = None):
-        self.__log = logging.getLogger(self.__class__.__name__)
-        super().__init__(id)
-        self.__current_target: Tuple[str, int, int] = None
-        self.__visited = {}
+    def __init__(self, id: str | None = None, settings: Settings | None = None, *, wait_arena: bool = True) -> None:
+        self._current_target: City | None = None
+        self._visited: dict[str, float] = {}
+        super().__init__(id, settings, wait_arena=wait_arena)
 
     @property
-    def current_target(self) -> Tuple[str, int, int]:
-        """
-        :returns: the current target as a Tuple
-        """
-        return copy.deepcopy(self.__current_target)
+    def current_target(self) -> City | None:
+        return self._current_target
 
-    def set_target(self, target: Tuple[str, int, int]):
-        """ Set the target for the agent.
-        This value will be used by certain states to perform actions
-        """
+    def set_target(self, target: City) -> None:
+        """Set the target that location-based states walk to."""
+        if target != self._current_target:
+            _log.debug("target -> %s", target)
+            self._current_target = target
 
-        if target and target != self.__current_target:
-            self.__log.debug(f"Setting target to {target}")
-            self.__current_target = target
+    def add_visited(self, name: str) -> None:
+        """Remember that ``name`` was reached (first visit time is kept)."""
+        self._visited.setdefault(name, time.monotonic())
 
-    def add_visited(self, name: str):
-        """ Once visited, save the city for future use """
-        self.__visited.setdefault(name, time())
+    @property
+    def visited(self) -> tuple[str, ...]:
+        """Names of the visited targets, in visiting order."""
+        return tuple(self._visited)
 
     @property
     @abstractmethod
     def next_action(self) -> Any:
-        """
-        Define your method to select the next action to be performed
-        Save the result in your customized class
-        """
-        ...
+        """The next thing to do (e.g. the next target); defined by each bot."""

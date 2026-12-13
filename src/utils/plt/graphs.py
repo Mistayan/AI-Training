@@ -1,4 +1,3 @@
-from typing import List
 
 import networkx as nx
 import seaborn as sns
@@ -13,7 +12,7 @@ def graph_heat_map(graph: Graph, map_size, weight: str = 'score', main_attribute
                    colors_only=False, ax=None):
     """
 
-    :param graph: The graph containing the entities and their various information. Must contain 'pos', 'weight', 'main_attribute'
+    :param graph: the entities and their attributes; nodes need 'pos', ``weight`` and ``main_attribute``
     :param map_size: used to place figure's axes for homogeneous display
     :param weight: Which factor do you require to draw a heat-map from ?
     :param fig: If you already draw a figure, and you want to append results on top of your previous graph
@@ -64,18 +63,19 @@ def graph_heat_map(graph: Graph, map_size, weight: str = 'score', main_attribute
     return fig
 
 
-def display_graph_map(graph: Graph, path: List[str], graph_size, _fig: Figure = None, with_edges=False,
+def display_graph_map(graph: Graph, path: list[str], graph_size, _fig: Figure = None, with_edges=False,
                       colors_only=False, ax=None) -> Figure:
-    if _fig is None:
+    new_figure = _fig is None
+    if new_figure:
         _fig = plt.figure(figsize=(10, 10))
-        ax = plt.axis([-5, graph_size + 5, -5, 30])
+        plt.axis([-5, graph_size + 5, -5, graph_size + 5])
     pos = nx.get_node_attributes(graph, 'pos')
     colors = nx.get_node_attributes(graph, 'fear_factor')
     colors.setdefault("ME1", 0)
 
     if colors_only is False:
         nx.draw_networkx_labels(graph, pos, font_size=9)
-    if not _fig:  # If no previous graph, display nodes as points
+    if new_figure:  # If no previous graph, display nodes as points
         nx.draw_networkx_nodes(graph, pos, node_size=10)
     if with_edges is True:  # print entities connections on demand
         nx.draw_networkx_edges(graph, pos, width=1)
@@ -90,7 +90,7 @@ def display_scatter_comparatif(graph: Graph, type='bot', colors_only=False):
     x, y, size, color = [], [], [], []
 
     for node in nodes:
-        if not node.get('type') == type:
+        if node.get('type') != type:
             continue
         x.append(node['distance'])
         y.append(node['life'])
@@ -117,7 +117,7 @@ def display_scatter_comparatif(graph: Graph, type='bot', colors_only=False):
     return fig
 
 
-def display_all_figs_from_graph(graph, grid_size, colors_only=True, predictions: List = None):
+def display_all_figs_from_graph(graph, grid_size, colors_only=True, predictions: list | None = None):
     # superpose plot layers for better visualization
     fig = display_graph_map(graph, [], grid_size, colors_only=colors_only)
     fig2 = graph_heat_map(graph, map_size=grid_size, fig=fig, weight='fear_factor', colors_only=colors_only)

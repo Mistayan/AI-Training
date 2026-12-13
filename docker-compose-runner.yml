@@ -1,14 +1,28 @@
-networks:
-  public:
-    driver: bridge
-
+# Race bot against the local virtual arena (mosquitto + arena from docker-compose.yml).
+# Use both files together: they form one compose project, so the runner reaches the broker as "mosquitto"
+# on the project's default network, and the arena is switched to race mode here.
+#
+#   docker compose -f docker-compose.yml -f docker-compose-runner.yml up --build
+#
+# Extra solver options: add e.g. `command: ["--solver", "christofides"]` to the runner (see python race.py --help).
+# To race on another broker, run the runner alone with BROKERADDRESS/ARENA/USERNAME/PASSWORD set accordingly.
 services:
+  arena:
+    command: ["--host", "mosquitto", "--advertise", "127.0.0.1", "-v",
+              "--mode", "race", "--checkpoints", "8", "--walls", "0.2"]
+
   runner:
-    container_name: runner
-    image: mistayan/runner_agent:latest
-#    build:
-#      dockerfile: ./race.Dockerfile
-    networks:
-      - public
-    volumes:
-      - .env:/home/app/.env
+    build:
+      context: .
+      dockerfile: race.Dockerfile
+    depends_on:
+      - arena
+    restart: on-failure   # retries if it starts before the arena publishes its state
+    environment:
+      ROBOTID: runner
+      ARENA: arena
+      USERNAME: runner     # the local broker accepts any username/password
+      PASSWORD: runner
+      BROKERADDRESS: mosquitto
+      BROKERPORT: "1883"
+      VERBOSITY: "3"

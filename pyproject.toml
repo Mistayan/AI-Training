@@ -32,7 +32,11 @@ markers = ["integration: needs a local MQTT broker (embedded amqtt is started by
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-exclude = ["pytactx", ".venv"]
+extend-exclude = [
+    "pytactx", ".venv",
+    "src/images recognition/pyscopx.py",  # vendored jusdeliens camera client
+    "src/bot_de_combat/behavior_correction",  # teacher reference material, kept as is
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
