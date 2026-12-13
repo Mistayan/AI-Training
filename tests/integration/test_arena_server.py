@@ -136,7 +136,9 @@ def test_decode_and_render_helpers(make_server):
 
 
 def _make_agent(broker, arena_name: str, player_id: str):
-    from pytactx.agent import Agent
+    from src.utils.pytactx.safe_import import import_pytactx
+
+    Agent = import_pytactx("pytactx.agent").Agent
 
     return Agent(
         playerId=player_id,

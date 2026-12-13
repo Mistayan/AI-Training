@@ -1,32 +1,42 @@
-from typing import List, Tuple, Set
+"""Matplotlib view of a route between named grid points."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
 
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 
+from src.utils.algo.ISolver import City
 
-def display_path_on_map(_cities: List[Tuple[str, int, int]], fig_size: int, path: Set|Tuple, name=None) -> Figure:
-    ns, ys, xs = [], [], []
-    fig = plt.Figure()
-    plt.axis([0, fig_size, 0, fig_size])
-    for cn, cx, cy in _cities:
-        ns.append(cn)
-        xs.append(cx)
-        ys.append(cy)
-        plt.scatter(cx, cy, marker='o')
-        plt.annotate(cn,  # this is the text
-                     (cx, cy),  # these are the coordinates to position the label
-                     textcoords="offset points",  # how to position the text
-                     xytext=(0, 10),  # distance from text to points (x,y)
-                     ha='center',
-                     fontsize=8)
-    x2, y2 = [], []
-    for p in path:
-        if isinstance(p, int):
-            i = p
-        else:
-            i = ns.index(p)
-        x2.append(xs[i])
-        y2.append(ys[i])
-        plt.plot(x2, y2)
-    plt.show()
+
+def display_path_on_map(
+    cities: Sequence[City],
+    fig_size: int,
+    path: Sequence[str | int],
+    name: str | None = None,
+    show: bool = True,
+) -> Figure:
+    """Draw ``cities`` and the route ``path`` (city names or indices into ``cities``) on a grid.
+
+    The y axis points down, as in the arena (origin top-left).
+
+    :param fig_size: grid size, used for the axes limits.
+    :param name: optional figure title (e.g. the solver name).
+    :param show: call :func:`matplotlib.pyplot.show` before returning.
+    :raises ValueError: if ``path`` names a city that is not in ``cities``.
+    """
+    names = [c[0] for c in cities]
+    fig, ax = plt.subplots()
+    ax.set_xlim(-1, fig_size)
+    ax.set_ylim(fig_size, -1)
+    if name:
+        ax.set_title(str(name))
+    for city_name, x, y in cities:
+        ax.scatter(x, y, marker="o")
+        ax.annotate(city_name, (x, y), textcoords="offset points", xytext=(0, 10), ha="center", fontsize=8)
+    indices = [p if isinstance(p, int) else names.index(p) for p in path]
+    ax.plot([cities[i][1] for i in indices], [cities[i][2] for i in indices])
+    if show:
+        plt.show()
     return fig

@@ -30,7 +30,7 @@ City = tuple[str, int, int]            # (name, x, y)
 class TSPResult(NamedTuple): path: tuple[str, ...]; distance: float
 class ISolver(ABC):
     exact: bool                        # class attribute: True if always optimal
-    def __init__(self, cities: Sequence[City]) -> None      # computes self._matrix (np.ndarray n×n)
+    def __init__(self, cities: Sequence[City], matrix: np.ndarray | None = None) -> None  # self._matrix; Euclidean unless matrix given (symmetric, finite)
     def solve(self, start_index=0, back_to_start=False, visited: Collection[str] = ()) -> TSPResult
     @abstractmethod
     def _solve_indices(self, start: int, targets: list[int], back_to_start: bool) -> list[int]
@@ -47,7 +47,7 @@ plus the closing edge `last → start` when `back_to_start`. Never append `start
 | `tsp/held_karp.py` | `HeldKarpSolver` | Held–Karp DP over bitmasks, O(n²·2ⁿ), NumPy-vectorised, refuse `len(targets) > 20` with `ValueError` | True |
 | `tsp/tsp_hamilton.py` | `HamiltonianSolver` | nearest neighbour, then 2-opt + Or-opt local search until no improvement | False |
 | `tsp/Graph_resolver.py` | `ChristofidesSolver` (done) | networkx Christofides, ≤ 1.5 × optimum | False |
-| `tsp/__init__.py` | `solve_tsp(...)`, `best_solver(n)` (done) | Held–Karp if `n − 1 ≤ 12`, else Hamiltonian | – |
+| `tsp/__init__.py` | `solve_tsp(cities, start_index, back_to_start, visited, matrix=None)`, `best_solver(n)` (done) | Held–Karp if `n − 1 ≤ 12`, else Hamiltonian | – |
 
 ## 2. Grid path finding — `src/utils/algo/Dijkstra.py`
 
