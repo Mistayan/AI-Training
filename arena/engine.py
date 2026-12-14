@@ -82,6 +82,8 @@ class ArenaConfig:
     kill_life_bonus: int = 20
     respawn: bool = False
     respawn_ticks: int = 30
+    spawn_protection_ticks: int = 0
+    """After (re)spawning, a player cannot be hurt for this many ticks, or until it fires."""
     players_collide: bool | None = None
     max_players: int = 32
     tick_seconds: float = 0.1
@@ -103,6 +105,7 @@ class ArenaConfig:
         _check_int("max_ammo", self.max_ammo, 0, _INT32)
         _check_int("kill_life_bonus", self.kill_life_bonus, 0, _INT32)
         _check_int("respawn_ticks", self.respawn_ticks, 0, _INT32)
+        _check_int("spawn_protection_ticks", self.spawn_protection_ticks, 0, _INT32)
         _check_int("max_players", self.max_players, 1, 10_000)
         _check_float("tick_seconds", self.tick_seconds, 1e-4, 3600.0)
         if type(self.respawn) is not bool:
@@ -154,6 +157,7 @@ class _Player:
     rank: int = 0
     finished: bool = False
     respawn_at: int | None = None
+    protected_until: int = 0
     last_checked: str = ""
     checked: list[str] = field(default_factory=list)
     checked_at: list[int] = field(default_factory=list)
@@ -342,6 +346,7 @@ class Arena:
         player.fire = False
         player.vx = player.vy = 0
         player.respawn_at = None
+        player.protected_until = self.tick_count + self.config.spawn_protection_ticks
 
     # ------------------------------------------------------------------ requests
     def _warn(self, player: _Player | None, msg: str, *args: Any) -> None:
@@ -547,9 +552,10 @@ class Arena:
     def _shoot(self, p: _Player) -> None:
         p.ammo -= 1
         p.n_fire += 1
+        p.protected_until = 0  # firing ends the spawn protection
         _, target = self._ray(p)
-        if target is None:
-            return
+        if target is None or self.tick_count < target.protected_until:
+            return  # a protected player stops the shot without damage
         target.life -= self.config.fire_damage
         p.n_hit += 1
         if target.life <= 0:
@@ -573,6 +579,7 @@ class Arena:
             killer.info = f"you killed {victim.player_id}"
             self._info = f"{killer.player_id} killed {victim.player_id}"
         victim.ammo = 0
+        logger.info("player %s died at tick %d (%s)", victim.player_id, self.tick_count, victim.info)
 
     def _update_ranks(self) -> None:
         if self.config.mode is not Mode.COMBAT:
@@ -620,7 +627,7 @@ class Arena:
             "lastChecked": p.last_checked,
             "checked": list(p.checked),
             "checkedAt": list(p.checked_at),
-            "powerUps": [],
+            "powerUps": self._power_ups(p),
             "fire": p.fire,
             "led": list(p.led),
             "info": p.info,
@@ -634,6 +641,13 @@ class Arena:
             "nExe": p.n_exe,
             "nDeath": p.n_death,
         }
+
+    def _power_ups(self, p: _Player) -> dict[str, list[Any]]:
+        """pytactx format ``{name: [value, duration, begin, operator]}``; only the spawn shield exists."""
+        remaining = p.protected_until - self.tick_count
+        if not p.alive or remaining <= 0:
+            return {}
+        return {"shield": [1, remaining, p.protected_until - self.config.spawn_protection_ticks, "="]}
 
     def _range(self, viewer: _Player) -> dict[str, dict[str, Any]]:
         seen: dict[str, dict[str, Any]] = {}

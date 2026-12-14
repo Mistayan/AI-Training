@@ -19,6 +19,7 @@ import coloredlogs
 from config import ConfigError, Settings
 from src.bot_de_course.state_machine_config import TurnMode, build_state_machine
 from src.utils.algo.ISolver import ISolver
+from src.utils.os_utils import utf8_console
 from src.utils.pytactx.pytactx_utils import get_logging_level
 
 _log = logging.getLogger("race")
@@ -71,6 +72,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point; returns the process exit code (0 when the race was finished)."""
+    utf8_console()
     args = parse_args(argv)
     try:
         settings = Settings.from_env(args.env_path, robot_id=args.robot_id)

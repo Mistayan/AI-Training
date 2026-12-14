@@ -3,7 +3,9 @@
 A :class:`DummyBot` reads its own state from the engine and returns a request dict, which the
 server feeds to :meth:`arena.engine.Arena.handle_request` like any network request.
 Behaviour: fire while an enemy is in the line of fire; turn towards an enemy that is aligned and
-within fire range; otherwise random walk.
+within fire range; otherwise random walk. A dummy reacts ``reaction_ticks`` ticks after an enemy
+lines up, like a network client that sees the state one or two ticks late: without that delay a
+server-side dummy always shoots first and no remote bot can ever win a face-off.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ class DummyBot:
 
     ``move_chance``: probability per tick of picking a new random step when idle.
     ``aggressive``: when False the bot never fires (useful as a moving target).
+    ``reaction_ticks``: consecutive ticks an enemy must stay lined up before the dummy turns and fires.
     """
 
     def __init__(
@@ -35,9 +38,14 @@ class DummyBot:
         seed: int | None = None,
         move_chance: float = 0.3,
         aggressive: bool = True,
+        reaction_ticks: int = 2,
     ) -> None:
         if not 0.0 <= move_chance <= 1.0:
             raise ValueError(f"move_chance must be in [0, 1], got {move_chance!r}")
+        if reaction_ticks < 0:
+            raise ValueError(f"reaction_ticks must be >= 0, got {reaction_ticks!r}")
+        self.reaction_ticks = reaction_ticks
+        self._seen_for = 0  # consecutive ticks with an enemy lined up
         self.player_id = player_id
         self.move_chance = move_chance
         self.aggressive = aggressive
@@ -50,13 +58,15 @@ class DummyBot:
             return {}
         request: dict[str, Any] = {}
         if self.aggressive:
-            if state["d"] > 0:
-                return {"fire": True}
             target_dir = self._aligned_enemy_dir(state, arena.config.fire_range)
-            if target_dir is not None:
-                return {"dir": target_dir, "fire": True}
+            in_sight = state["d"] > 0 or target_dir is not None
+            self._seen_for = self._seen_for + 1 if in_sight else 0
+            if in_sight and self._seen_for > self.reaction_ticks:
+                return {"fire": True} if state["d"] > 0 else {"dir": target_dir, "fire": True}
             if state["fire"]:
                 request["fire"] = False
+            if in_sight:
+                return request  # still reacting: hold position
         if self._rng.random() < self.move_chance:
             dx, dy = self._rng.choice(_DELTAS)
             request["dx"], request["dy"] = dx, dy
