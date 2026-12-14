@@ -18,12 +18,39 @@ docker compose up --build
 ```
 
 `python -m arena --help` lists every option: `--mode race|combat`, `--arena NAME`, `--columns`, `--rows`,
-`--checkpoints`, `--walls`, `--seed`, `--tick`, `--respawn`, `--dummies N`, `--idle-timeout`,
-`--render [N]`, `--host`, `--port`, `--embedded-broker`, `-v`/`-vv`.
+`--checkpoints`, `--walls`, `--seed`, `--tick`, `--respawn`, `--spawn-protection TICKS`, `--dummies N`,
+`--idle-timeout`, `--render [N]`, `--gui`, `--host`, `--port`, `--embedded-broker`, `--advertise ADDRESS`,
+`--username`, `--password`, `-v`/`-vv`.
 
 At startup the arena prints the bot settings to use, for example
 `BROKERADDRESS=127.0.0.1 BROKERPORT=1883 ARENA=arena USERNAME=<any> PASSWORD=<any>`.
-The broker accepts any username and password.
+The broker accepts any username and password. See [docs/bots/README.md](../docs/bots/README.md) for bot configuration.
+
+## Graphical viewer
+
+![Virtual arena viewer](../docs/arena-demo.gif)
+
+A read-only Tkinter GUI subscribes over MQTT (`ludx/server/state/{arena}` and `ludx/clients/state/{arena}/+`)
+and renders beveled walls, checkerboard tiles, coordinate ticks, fading movement trails, clipped vision rings,
+multi-layer laser beams with impact sparks, spawn shield halos, a status-coloured leaderboard, click-to-inspect
+HUD (LED swatch, HP/ammo bars, stats), colour-coded event log, and a mode-aware legend bar:
+
+```bash
+# attach to any running arena/broker (reads .env by default, or pass --host/--port/--arena)
+python -m arena.viewer
+
+# start an embedded local arena with dummies and open the viewer at once
+python -m arena --embedded-broker --mode combat --dummies 3 --gui
+```
+
+`python -m arena.viewer` options: `--host`, `--port`, `--arena`, `--username`, `--password`, `--env PATH`,
+`--fps` (default `20`), `--fire-range` (default `6`), `--view-range` (default `8.0`), `--no-trails`, `-v`/`-vv`.
+
+- Server-driven dummies publish their state on `ludx/clients/state/{arena}/{playerId}` each tick so MQTT
+  spectators see them without extra configuration.
+- On Windows, the viewer ignores the OS `USERNAME` environment variable unless `BROKERADDRESS` / `PASSWORD`
+  are set in the environment or a `.env` file is used.
+- Full contract: [docs/CONTRACTS.md](../docs/CONTRACTS.md), section 5.
 
 ## Protocol
 
