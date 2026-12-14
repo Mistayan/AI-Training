@@ -1,361 +1,348 @@
 # AI TRAINING
 
-Training with psycopg2 and pytactx
-
-The repository holds three exercises built on top of pytactx:
+Bots for the [pytactx](https://github.com/jusdeliens/pytactx) arena (Python Tactic Matrix, by jusdeliens), and a
+local virtual arena to run them now that the original server is offline.
 
 | Exercise | Entry point | Main source |
 |---|---|---|
-| Race bot (visit every checkpoint as fast as possible) | [race.py](race.py) | [src/bot_de_course](src/bot_de_course) |
-| Combat bot (battle royale, last one standing) | [run_pytactx_bot.py](run_pytactx_bot.py) | [src/bot_de_combat](src/bot_de_combat) |
+| Virtual arena (MQTT server reproducing the original game) | `python -m arena` | [arena](arena) |
+| Race bot: visit every checkpoint and come back to START, as fast as possible | [race.py](race.py) | [src/bot_de_course](src/bot_de_course) |
+| Combat bot: battle royale, last one standing | [run_pytactx_bot.py](run_pytactx_bot.py) | [src/bot_de_combat](src/bot_de_combat) |
+| Decision model of the combat bot (training) | `python -m src.bot_de_combat.training` | [training.py](src/bot_de_combat/training.py) |
 | Obstacle detection from a camera feed | [detectobstacle.py](src/images%20recognition/detectobstacle.py) | [src/images recognition](src/images%20recognition) |
 
-See [Algorithms used, problem by problem](#algorithms-used-problem-by-problem) for the issues met in each exercise and the algorithm chosen to solve them.
-
-## Pytactx :
-
-    Is a library developpeded by jusdeliens.
-    -> allows us to capture images from a tiny bot.
-    -> we need to annalyse the image to calculate Next Move.
-    -> control this bot accordingly to the images received.
-
-    Python Tactic Matrix abreviation. Developped by jusdeliens.
-    This lib allows us to connect to a remote Bot Arena.
-    The goal with this one is to elaborate a Bot with pre-defined behaviours, in order to be the last one standing.
+See [Algorithms used, problem by problem](#algorithms-used-problem-by-problem) for the issues met in each exercise
+and the algorithm chosen to solve them.
 
 ## ⚙️ Setup
 
-1. Clone this repo
-2. Update all submodules recursively : `git submodule update --init --recursive`
-```
-git submodule update --init --recursive
+Python 3.11 or newer.
+
+```bash
+git clone --recurse-submodules https://github.com/Mistayan/AI-Training
+cd AI-Training
+git submodule update --init --recursive   # if you cloned without --recurse-submodules
+python -m venv .venv
+.venv/Scripts/activate                    # Windows; on Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+pip install pytest ruff                   # for the tests and the linter
 ```
 
-3. `python -m venv venv` pour initier un environnement virtuel, pour les dépendences
+The bots read their connection settings from a `.env` file at the repository root (environment variables with the
+same names take precedence). Nothing is ever asked interactively: a missing value stops the bot with an error that
+lists what is missing.
 
-4. pip install all deps in [the requirement list](requirements.txt)
-```
-pip install --no-cache-dir -r requirements.txt
-```
-5. Add a .env file in the root project directory, containing the following credentials. If you don't have any credentials, feel free [to contact us](https://jusdeliens.com/contact) to join the adventure 🚀
 ```.env
-# The name of your player or your robot ID as str
-ROBOTID         = ...
-# The name of the arena to join as str
-ARENA           = ...
-# The broker user name provided by a Jusdeliens administrator as str
-USERNAME        = ...
-# The broker user password as str
-PASSWORD        = ...
-# The broker ip address or dns as str
-BROKERADDRESS   = ...
-# The broker port as int 
-BROKERPORT      = ...
-# Verbosity level as int from 0:no log, to 4: full debug logs
-VERBOSITY       = ... 
+# The name of your player, 1 to 32 characters
+ROBOTID         = my-bot
+# The name of the arena to join
+ARENA           = arena
+# Broker credentials (the virtual arena accepts any value)
+USERNAME        = me
+PASSWORD        = secret
+# Broker address and port
+BROKERADDRESS   = 127.0.0.1
+BROKERPORT      = 1883
+# Verbosity from 0 (no log) to 4 (debug)
+VERBOSITY       = 3
 ```
 
+## 🎮 Play locally
 
-## Goals of the exercice:
+The original jusdeliens server is down, so the repository ships a virtual arena that speaks the same MQTT protocol
+(topics `ludx/...`, same JSON keys). The unmodified pytactx client connects to it, so the bots run without changes.
+See [arena/README.md](arena/README.md) for every option, the protocol and the rules.
 
-We aim to fight in a battle royal arena.
-The goal is to be the last one standing. Therefore, we must implement different behaviors (States) in order to survive
+```bash
+# Terminal 1: a race arena with an embedded broker on 127.0.0.1:1883
+python -m arena --embedded-broker --mode race --checkpoints 8 --walls 0.2 --seed 3 -v
 
-#### mermaid/OOP reminders
+# Terminal 2: the race bot (use the values printed by the arena in .env)
+python race.py --solver auto
+```
+
+```bash
+# Terminal 1: a combat arena with two built-in opponents
+python -m arena --embedded-broker --mode combat --columns 12 --rows 12 --dummies 2 -v
+
+# Terminal 2: the combat bot (or --count 3 to start three allied bots)
+python run_pytactx_bot.py -v
+```
+
+Docker: `docker compose up --build` starts mosquitto and the arena; add `-f docker-compose-runner.yml` to also run
+the race bot.
+
+## ✅ Tests
+
+```bash
+python -m pytest              # unit + integration tests (the integration tests start an embedded broker)
+python -m ruff check .
+```
+
+The integration tests drive the real pytactx client over MQTT: the race bot finishes a race with rank 1 and the
+combat bot kills an opponent.
+
+## 🗂️ Project layout
+
+```
+arena/                     virtual arena: engine.py (rules), server.py (MQTT), broker.py (embedded amqtt), dummies.py
+config.py                  Settings (read from .env), FACTORS
+docs/CONTRACTS.md          interfaces between modules (solvers, state machine, agents, arena protocol)
+src/utils/algo/            TSP solvers (tsp/) and grid path finding (Dijkstra.py: A*)
+src/utils/state_machine/   finite state machine used by both bots
+src/utils/pytactx/         agent base classes, orientation, helpers around the pytactx client
+src/bot_de_course/         race bot
+src/bot_de_combat/         combat bot and its decision model (training.py)
+src/images recognition/    obstacle detection from the camera
+tests/unit, tests/integration
+pytactx/                   upstream client library (git submodule, not modified)
+```
 
 ```mermaid
 classDiagram
-    class IState
-    IState : *handle()
-
-    class State
-    State o-- StateMachine
-    IState <|-- State
-    State : -StateMachine context
-    State : +setContext(context)
-    State : +switch_state(state)
-
-    class BaseState
-    State <|-- BaseState
-    State : #agent
-    State : -color
-    State : +handle()
-    State : *onHandle()
-
-
-
-    class DecisionState
-    BaseState <|-- DecisionState
-    DecisionState --o  smart_eval
-    DecisionState --o  networkx
-    DecisionState --o  AI_algo
-    DecisionState : +onHandle()
-    DecisionState : -map_graph
-    
-    class FleeState 
-    BaseState <|-- FleeState
-    FleeState : +onHandle()
-
-    class Agent
-    Agent : +x
-    Agent : +y
-    Agent : +distance
-    Agent : +orientation
-    Agent : +tirer(trigger)
-    Agent : +changerCouleur(r ,g ,b)
-    Agent : +actualiser()
-    Agent : +deplacer(x, y)
-    Agent : +orienter(direction)
-    Agent : *quandActualiser()
-    Agent *-- StateMachineAgent
-
-    class FollowState
-    BaseState <|-- FollowState
-    FollowState : -xEnemy
-    FollowState : -yEnemy
-    FollowState : +onHandle()
-
-    class StateMachine
-    StateMachine --|> StateMachineAgent
-    StateMachine *-- State
-    StateMachine : -actualState
-    StateMachine : -states
-    StateMachine : +add_state(state)
-    StateMachine : +set_actual_state(state)
-    StateMachine : +handle()
-    
-    
-    class BotSerializer
-    StateMachineAgent --o BotSerializer
-    BotSerializer: +bots_list
-
-    class StateMachineAgent
-    StateMachineAgent : +quandActualiser()
-    
-    class GameSerializer
-    StateMachineAgent --o GameSerializer
-    GameSerializer: +game_dict
-        
-    class Bot
-    BotSerializer --o Bot
-    Bot: name
-    Bot: x
-    Bot: y
-    Bot: fear_factor
-
+    Agent <|-- BaseAgent
+    BaseAgent <|-- StateAgent
+    StateAgent <|-- TargetAgent
+    TargetAgent <|-- RunnerAgent
+    RunnerAgent <|-- SmartRunner
+    StateAgent <|-- FighterAgent
+    StateAgent --o StateMachine
+    StateMachine --* AbcState
+    SmartRunner ..> ISolver : route
+    RunnerAgent ..> PathFinder : legs
+    FighterAgent ..> PathFinder : moves
+    FighterAgent ..> DecisionModel : decide
+    ISolver <|-- HeldKarpSolver
+    ISolver <|-- BranchAndBoundSolver
+    ISolver <|-- BruteForceSolver
+    ISolver <|-- HamiltonianSolver
+    ISolver <|-- ChristofidesSolver
+    class Agent {
+        <<pytactx>>
+        x, y, dir, life, ammo, range
+        moveTowards(x, y)
+        lookAt(dir)
+        fire(enable)
+        update()
+    }
+    class StateMachine {
+        add_state(state)
+        set_actual_state(ref)
+        handle()
+    }
+    class AbcState {
+        on_enter(agent)
+        on_exit(agent)
+        handle(agent)
+        switch_state(ref)
+    }
 ```
-
-# Embranchement des classes de manière temporelle
-
-```mermaid
-sequenceDiagram
-    main->>StateMachineAgent: init
-    StateMachineAgent->>user: password
-    user->>StateMachineAgent: password
-    StateMachineAgent ->> Agent: init
-    Agent-->>StateMachineAgent: connection
-    StateMachineAgent-->>Agent: onUpdate(actual_state.handle)
-    StateMachineAgent-->>StateMachine: init, save ref
-    StateMachineAgent->>GameSerializer: game as object ?
-    GameSerializer->>StateMachineAgent: game as object
-    StateMachineAgent->>StateMachine: handle("firstState")
-    StateMachine->>DecisionState: handle
-    DecisionState->>BotSerializer: Serialize voisins
-    DecisionState->>smart_eval: evaluate fear_factor
-    DecisionState->>networkx: draw map from infos
-    DecisionState->>StateMachineAgent: next_state
-```
-
-# When we are required to decide on next move (State switch)
-
-We first draw a heat-map depending on each enemy location and his score.
-the plot color depends on player's score
-the red area represents a danger zone. Avoid as much as possible
-
-![img.png](assests/img.png)
-
-If we are in a red area and a non-red area is possible to flee to, flee
-If we are required to flee, we aim to escape the red area
-
 
 # Algorithms used, problem by problem
 
-This section lists, for each exercise, the problems we ran into and the algorithm used to solve each one.
-Shared building blocks live in [src/utils](src/utils).
+For each exercise, the problems we ran into and the algorithm chosen to solve them. Each section says what the first
+version did, and what replaced it.
 
 ## Shared building blocks
 
 ### Organising behaviours: finite state machine (State pattern)
 
-**Problem:** a bot must switch between very different behaviours (move, turn, get unstuck, flee, chase...) without one
-large `if/else` block that grows with every new idea.
+**Problem:** a bot switches between very different behaviours (move, turn, get unstuck, flee, chase...). One large
+`if/else` block grows with every idea and hides the transitions.
 
-**Solution:** a finite state machine, in [src/utils/state_machine](src/utils/state_machine).
-Each behaviour is an `AbcState` subclass with a single `handle(agent)` method. A state decides its own transitions by
-calling `switch_state(...)`. `EasyStateMachine` builds the whole machine from an enum of states and an initial state, and
-the agent calls `handle()` on every server update. `MemoryState` adds a "wait for the next refresh" flag, so a state
-does not send the same order twice before the server has answered.
+**Solution:** a finite state machine ([src/utils/state_machine](src/utils/state_machine)). Each behaviour is an
+`AbcState` with a `handle(agent)` method and decides its own transitions with `switch_state(...)`.
 
-### Distances between entities: Euclidean distance, computed once
+The first version looked up the current state with `isinstance` over every registered state (so a subclass also
+matched its parent), silently accepted unknown states, and the agent's update hook called `super(Agent)` instead of
+`super()`, so no request was ever sent. The machine now:
 
-**Problem:** every solver needs the distance between every pair of cities or bots, and computing it inside the solver
-loops wasted most of the run time.
+- keeps one instance per exact state class in a dictionary (O(1) lookup), referenced by class or by enum member;
+- raises `UnknownStateError` for an unregistered state and `InvalidTransitionError` when a state's `transitions`
+  whitelist forbids the target;
+- runs `on_exit` / `on_enter` hooks at each transition (the initial state is entered as soon as the agent is
+  attached), and keeps a bounded history and the previous state;
+- runs before pytactx flushes the request buffer, so the orders of the current update are sent in the same update.
 
-**Solution:** the Euclidean distance (`numpy.linalg.norm`) is computed once for each unordered pair, which is
-n(n-1)/2 values, in [mapping/arrays.py](src/utils/mapping/arrays.py) (`get_city_pairs_distances`, `distances`).
-The result is either stored as a symmetric NumPy matrix or used as edge weights of a complete
-[networkx](https://networkx.org/) graph (`entities_to_graph` in [mapping/graphs.py](src/utils/mapping/graphs.py)).
-Each solver can then reuse the distances instead of recomputing them.
+### Distances: computed once, Euclidean or on the grid
+
+Every solver receives the cities once and computes the full distance matrix with one vectorised NumPy operation
+(the first version used `np.empty`, which left garbage on the diagonal). A solver can also receive a custom matrix:
+the race bot passes the real walking distances on the grid (see below).
+
+### Grid path finding: A*
+
+**Problem:** reach a tile while walls are in the way.
+
+**First version:** a Dijkstra loop that returned the set of explored cells instead of a path, and swapped x and y.
+
+**Now:** `PathFinder.find_path` ([Dijkstra.py](src/utils/algo/Dijkstra.py)) runs A* with the Manhattan distance as
+heuristic on the 4-connected grid. The heuristic never overestimates the remaining distance, so the path returned is a
+shortest one (Dijkstra is the special case where the heuristic is 0). A binary heap with lazy deletion keeps it in
+O(V log V). Cells occupied by other bots can be passed as extra walls. `distance_map` gives the BFS distance from one
+cell to every reachable cell, which the race bot uses to build its distance matrix.
 
 ### Measuring the cost of a solution
 
 The `@measure_perf` decorator ([metrics.py](src/utils/metrics.py)) logs the run time (`perf_counter`) and the peak memory
-use (`tracemalloc`) of a function. We used it to compare the solvers below.
+use (`tracemalloc`) of a function.
+
+## Virtual arena ([arena](arena))
+
+**Problem:** the jusdeliens server is gone, so nothing could be tested any more.
+
+**Solution:** a local arena that reproduces the original MQTT protocol, so the unmodified pytactx client plays on it:
+
+- `engine.py` is the game itself, pure Python and deterministic for a given seed: one tile per tick, a tick spent
+  turning when the move changes direction, collisions, straight-line fire stopped by walls, kills, respawn, race
+  checkpoints. Random walls are generated so that every free tile stays reachable (checked with a BFS).
+- `server.py` connects the engine to an MQTT broker. Requests are applied under a lock between ticks, and a tick
+  thread with drift correction publishes the player and arena states. Payloads are size-limited and each player's
+  request rate is capped, so one client cannot slow the game down.
+- `broker.py` runs an embedded amqtt broker bound to localhost, so one command is enough to play.
+- `dummies.py` adds server-side opponents. They react two ticks after an enemy lines up, like a networked client:
+  with no delay they always fired first and no remote bot could win a face-off.
+- Players are invulnerable for a few seconds after spawning (until they fire), because the pytactx client needs
+  about 3 s to connect and was shot before it could act.
 
 ## Race bot ([src/bot_de_course](src/bot_de_course))
 
-The map (30×30 by default) holds a random number of checkpoints ("cities", 10 by default). The bot spawns near one of
-them and must visit them all. See also [reflections.md](src/bot_de_course/reflections.md).
+The map (30×30 by default) holds walls and a number of checkpoints (10 by default). The bot spawns on START, must
+check every checkpoint and enter START again to finish. See also [reflections.md](src/bot_de_course/reflections.md).
 
 ### 1. In which order should the checkpoints be visited? (Travelling Salesman Problem)
 
-Visiting every checkpoint once with the shortest total distance is the Travelling Salesman Problem (TSP). We tried
-several approaches, all behind the common `ISolver` interface ([ISolver.py](src/utils/algo/ISolver.py)), so the bot can
-switch solver with a single argument.
+Visiting every checkpoint once with the shortest total distance is the Travelling Salesman Problem (TSP). All solvers
+share the `ISolver` interface ([ISolver.py](src/utils/algo/ISolver.py)) and return the same result, so the bot
+switches solver with `race.py --solver`.
 
-| Solver | Algorithm | Complexity | Result |
+| Solver | Algorithm | Exact | Practical size |
 |---|---|---|---|
-| `TSP` ([bruteforce.py](src/utils/algo/tsp/bruteforce.py)) | Exhaustive search: tries every permutation that starts at the start city, with a cache of edge distances already read | O(n!) | Always optimal, but unusable beyond about 10–11 checkpoints |
-| `HamiltonianSolver` ([tsp_hamilton.py](src/utils/algo/tsp/tsp_hamilton.py)) | Greedy nearest-neighbour heuristic: from the current city, always go to the closest unvisited one, then optionally return to the start | O(n²) | Instant even for hundreds of cities, and usually close to optimal. **This is the solver used by [race.py](race.py).** |
-| `MyGraph` ([Graph_resolver.py](src/utils/algo/tsp/Graph_resolver.py)) | networkx all-pairs Dijkstra | O(n³) on a complete graph | Dead end: Dijkstra gives the shortest distance from the start to each city, not a tour that visits them all |
-| `TSPMap` ([optimized_bruteforce.py](src/utils/algo/tsp/optimized_bruteforce.py)) | Graph-based shortest path, as an attempt to prune the brute force | – | Work in progress, not usable yet |
+| `HeldKarpSolver` ([held_karp.py](src/utils/algo/tsp/held_karp.py)) | Dynamic programming over subsets: best path ending at city *j* after visiting subset *S*. O(n²·2ⁿ) time, vectorised with NumPy | Yes | up to ~20 cities (16 in ~0.1 s) |
+| `BranchAndBoundSolver` ([optimized_bruteforce.py](src/utils/algo/tsp/optimized_bruteforce.py)) | Depth-first search that cuts any branch whose length plus a minimum spanning tree of the remaining cities (a lower bound) exceeds the best tour found; starts from a nearest-neighbour + 2-opt tour | Yes | up to ~25 cities, depends on the instance |
+| `BruteForceSolver` ([bruteforce.py](src/utils/algo/tsp/bruteforce.py)) | Every order of the cities after the start ((n−1)!), half of them for closed tours since a tour and its reverse have the same length | Yes | up to 11 cities; the reference used by the tests |
+| `HamiltonianSolver` ([tsp_hamilton.py](src/utils/algo/tsp/tsp_hamilton.py)) | Nearest neighbour, then 2-opt (reverse a segment) and Or-opt (move a segment of 1–3 cities) until no move improves the tour; each move is evaluated in O(1) | No (local optimum) | hundreds of cities (200 in ~0.2 s) |
+| `ChristofidesSolver` ([Graph_resolver.py](src/utils/algo/tsp/Graph_resolver.py)) | Christofides (networkx): at most 1.5 × the optimum | No (guaranteed bound) | hundreds of cities |
 
-Because the bot only moves on a grid, we accepted the small loss of the greedy heuristic in exchange for an answer
-in milliseconds.
+`solve_tsp` ([tsp/\_\_init\_\_.py](src/utils/algo/tsp/__init__.py)) picks the exact Held–Karp solver up to 13
+checkpoints and the 2-opt/Or-opt heuristic beyond. On random 8-city instances the heuristic is within 5 % of the
+optimum, and usually equal to it.
 
-### 2. Can a model learn the TSP instead? (SVM experiment)
+First versions: the brute force enumerated all n! orders and discarded those not starting at the start city; the
+"optimized" solver crashed (it passed a node dictionary as a networkx source); the all-pairs Dijkstra solver gave the
+distance from the start to each city, not a tour; the nearest-neighbour solver had no improvement step.
 
-**Idea:** generate random maps, solve them with the brute-force solver, save the coordinates and optimal paths
-([csv/paths.csv](csv/paths.csv)), and train a classifier to predict the visiting order
-([classifiers/svm_tests.py](src/utils/classifiers/svm_tests.py)): a `StandardScaler` followed by a linear SVM.
+### 2. Euclidean distance is not the distance the bot walks
 
-**Result:** abandoned. A classifier predicts one label per point, while a tour is a permutation of all points, so it
-cannot capture the order. The experiment did produce a reusable data generator and
-plotting helpers ([plt](src/utils/plt)).
+**Problem:** the bot moves on a 4-connected grid with walls, so the straight-line distance underestimates the real
+one, and the "shortest" Euclidean tour can be far from the fastest one.
 
-### 3. The bot loses time by moving while facing the wrong way
+**Solution:** one BFS per checkpoint gives the real walking distance between every pair of checkpoints. The solver
+works on that matrix, so the tour is optimal for the moves the bot can actually make. An unreachable checkpoint
+raises `UnreachableCheckpointError` instead of looping forever.
 
-**Solution:** an `ORIENTATE` state that turns the bot towards its target before moving
-([state_machine_config.py](src/bot_de_course/state_machine_config.py)). The direction comes from
-`atan2(dy, dx)`, shifted by 90° because the grid origin is at the top-left corner, then split into four 90° sectors
-(`Orientation.from_angle` in [orientation.py](src/utils/pytactx/orientation.py)).
+### 3. Moving between two checkpoints
 
-### 4. The bot gets stuck when it spawns on the START checkpoint
+Among the shortest A* paths, the bot takes one with the fewest turns, and sends one `moveTowards` per straight leg.
+Turning is free when it is sent with the move (a `dir` request does not use a tick), while letting the arena turn
+costs a tick per corner. On a 20×20 map with 20 % walls and 8 checkpoints, the race takes 68 ticks, exactly the
+length of the optimal tour; without the combined turn it takes 87.
 
-**Problem:** when the bot spawns on START, the server does not count the checkpoint, and moving "to" the tile it already
-stands on does nothing.
+### 4. Knowing when a checkpoint is reached, and when to stop
 
-**Solution:** an `UNSTUCK` state. When the bot is at START and no checkpoint has been counted yet, it steps one tile
-forward in the direction it faces, then goes back to `ORIENTATE`. The step back onto START is then counted.
-
-### 5. The path can change during the run
-
-The bot keeps a list of visited checkpoints. When a new path is computed (`SmartRunner.init_path`), the solver receives
-that list so it skips those checkpoints, and the iterator over the path is reset.
-
-The resulting state machine is `ORIENTATE → DELIVER → (arrived) → ORIENTATE ...`, with `DELIVER → UNSTUCK → ORIENTATE`
-when the bot is stuck on START.
+The first version compared positions and `lastChecked`, which failed on START and never stopped. The bot now reads the
+arena's `checked` list (checkpoints crossed on the way are skipped) and stops when it gets a rank. A wall met by
+surprise (`nCollision` increases) is remembered and the path is planned again; so is a path that makes no progress for
+a few updates. If the bot stands on START and must check it, the `UNSTUCK` state steps aside and comes back.
 
 ## Combat bot ([src/bot_de_combat](src/bot_de_combat))
 
-### 1. How dangerous is each enemy? Fear-factor heuristic
+### 1. How dangerous is each enemy? Fear factor
 
-**Problem:** the bot sees many enemies at once and must decide who to chase and who to avoid.
+**Problem:** the bot sees several enemies at once and must decide whom to chase and whom to avoid.
 
-**Solution:** a weighted score between 0 and 1 for each enemy (`eval_fear_factor` in
-[evaluate_others.py](src/utils/pytactx/evaluate_others.py)):
+**Solution:** a score in [0, 1] (`fear_factor` in [training.py](src/bot_de_combat/training.py)):
 
 ```
-dist_factor = DIST_PENALTY × distance / MAP_MAX_DISTANCE
-life_factor = LIFE_PENALTY × life / 100
-ammo_factor = AMMO_PENALTY × ammo / 100
-fear_factor = min(1, dist_factor × 2 × (life_factor + ammo_factor))
+fear       = enemy_power × exposure × resilience
+enemy_power = 0.5 × enemy_life/100 + 0.5 × enemy_ammo/100
+exposure    = 0.3 + 0.4 × exp(−distance / 6) + 0.3 × line_of_fire
+resilience  = 1 − 0.5 × (0.5 × my_life/100 + 0.5 × my_ammo/100)
 ```
 
-An enemy with plenty of life and ammunition is more dangerous. Distance raises the score as well, because the path to a
-far target crosses other risks. The weights live in `FACTORS` in [config.py](config.py) and were tuned by hand from
-observed games. An earlier version (`smart_eval` in
-[behavior_correction/eval.py](src/bot_de_combat/behavior_correction/eval.py)) used an inverse distance and needed a magic
-normalisation constant, which is why it was replaced.
+`line_of_fire` is 0.6 when the enemy is on our row or column within firing range and has ammo, and 1.0 if it also
+faces us. The score grows with the enemy's life and ammo, falls with distance and with our own strength. The first
+version grew with distance and needed a hand-tuned cap.
 
-### 2. From a score to a decision: supervised classification (SVM and MLP)
+### 2. From a score to a decision
 
-**Problem:** fixed thresholds on the fear factor were brittle, and we wanted a model that generalises from examples.
+A rule-based decision (`heuristic_decision`), first match wins:
 
-**Solution:**
-1. Generate a synthetic battlefield of random bots with random life and ammo
-   (`generate_data_fear_factor` in [generation.py](src/utils/generation.py)).
-2. Label each bot with expert rules on distance, life, ammo, fear factor and alignment with us:
-   `FLEE`, `EGGS-Terminate` (easy kill), `Potential` or `NOPE` (`extract_graph_features` in
-   [mapping/graphs.py](src/utils/mapping/graphs.py)).
-3. Train on the features `[distance, ammo, life]`:
-   - a linear SVM ([tests/fighters/svm_fear_factor.py](tests/fighters/svm_fear_factor.py)), evaluated with a confusion
-     matrix and a classification report;
-   - a multi-layer perceptron with hidden layers (10, 10, 4) after a `StandardScaler`
-     ([tests/fighters/MLP_fear_factor.py](tests/fighters/MLP_fear_factor.py)).
-4. Check the models on a freshly generated map. We do not aim for 100 % agreement, since that would only copy the
-   hand-written rules, including their mistakes.
+1. our life ≤ 30 and fear ≥ 0.15 → `FLEE`;
+2. no ammo and the enemy can shoot us → `FLEE`;
+3. the enemy is in our line of fire and we win the shoot-out (we need fewer shots than it does) → `ATTACK`;
+4. fear ≥ 0.45, or aligned and we lose the shoot-out → `FLEE`;
+5. weak enemy within 12 tiles that we would beat → `OPPORTUNITY`;
+6. otherwise `IGNORE`.
 
-### 3. Seeing the danger zones: kernel density heat map
+**Supervised model:** `DecisionModel` ([training.py](src/bot_de_combat/training.py)) learns these decisions from
+generated situations: a `StandardScaler` followed by an MLP or a linear SVM, a stratified train/test split, a small
+grid search with cross-validation, and joblib persistence with a format version. With 3000 samples the MLP reaches
+0.99 accuracy on held-out data. Train it with
+`python -m src.bot_de_combat.training --model mlp --samples 5000 --out models/decision.joblib`; the bot uses that file
+when it exists and the rules otherwise.
 
-**Problem:** we needed to see where the danger is concentrated, to check the fear factor and to choose where to flee.
+### 3. Behaviours ([behavior/Behavior.py](src/bot_de_combat/behavior/Behavior.py))
 
-**Solution:** a kernel density estimate (seaborn `kdeplot`, Silverman bandwidth) of the bots' positions, weighted by
-their fear factor ([plt/graphs.py](src/utils/plt/graphs.py), `graph_heat_map`). Bigger markers mean easier targets, and
-our bot is drawn in red. The rule that follows: if we stand in a red zone and a safer zone is reachable, flee towards it.
+One central function picks the state at each update from the decisions on every visible enemy, in this order:
+`FLEE` (low life or high fear), `DODGE` (an enemy that would win the shoot-out can shoot us), `PURSUIT` (`ATTACK`
+targets first, then `OPPORTUNITY`), otherwise a peaceful state. `FLEE` waits for 10 calm updates before giving up,
+so the bot does not switch back and forth at the edge of its view range.
 
-### 4. Behaviours ([behavior/Behavior.py](src/bot_de_combat/behavior/Behavior.py))
-
-Each behaviour is a state that picks the next one itself. The bot's LED colour shows the current state.
-
-| Behaviour | Algorithm |
+| State | Algorithm |
 |---|---|
-| `Patrol` | Loops over a list of waypoints. Switches to `Pursuit` as soon as an enemy is within firing range. |
-| `Pursuit` | Turns towards the nearest enemy (minimum Euclidean distance) and moves closer until it is aligned to fire. Switches to `Flee` when life ≤ 20 and back to `Patrol` when no enemy is near. |
-| `Flee` | Turns to the opposite direction plus a random ±90° (so the bot is harder to predict) and moves 2 tiles, until no enemy is in range. |
-| `Dodge` | Moves away from the nearest enemy along the main axis, then takes a random side step. |
-| `Search` | Short random walk while turning, limited to a few rounds before going back to the previous behaviour. |
-| `Assist` | Follows a friendly bot by name. |
+| `PATROL` | Walks with A* through waypoints, or random reachable tiles. |
+| `PURSUIT` | Goes with A* to the nearest tile aligned with the target, within firing range and with no wall in between; faces it and fires only when the line of fire is clear (confirmed with the `d` sensor). |
+| `FLEE` | Goes to the reachable tile that minimises the danger (sum of fear factors, preferring tiles aligned with no enemy). |
+| `DODGE` | Steps off the row or column of the enemy that faces us. |
+| `SEARCH` | Short exploration around the last known position, then back to `PATROL`. |
+| `ASSIST` | Follows a friendly bot. |
 
-**Fire control:** a shot can only hit along a row or a column, so `a_portee_de_tir` checks that the target is on the
-same x or y as us and within 6 tiles (or reported by the distance sensor) before calling `tirer()`.
+**Fire control:** a shot travels along a row or a column, stops at walls and hits the first player. The bot checks
+that no wall and no friend stands between it and the target before firing. Friends are given by name
+(`--friends`); the first version compared LED colours.
 
-### 5. Going around obstacles: Dijkstra on the grid
+### 4. Seeing the danger zones: kernel density heat map
 
-`PathFinder` ([algo/Dijkstra.py](src/utils/algo/Dijkstra.py)) runs Dijkstra's algorithm with a binary heap
-(`heapq`) on a 4-connected grid, where `#` marks a wall. Every move costs 1, so in practice it explores the grid like a
-breadth-first search, in O(V log V). The `Pursuit` behaviour of
-[BehaviorV2.py](src/bot_de_combat/behavior/BehaviorV2.py) creates one for maps with obstacles, but does not use it to
-choose its moves yet.
+A kernel density estimate (seaborn `kdeplot`, Silverman bandwidth) of the bots' positions, weighted by their fear
+factor ([plt/graphs.py](src/utils/plt/graphs.py), `graph_heat_map`), shows where the danger is concentrated. It was
+used to check the fear factor by eye.
 
 ## Obstacle detection from a camera ([src/images recognition](src/images%20recognition))
 
 **Problem:** decide, from the low-resolution feed of the robot's camera, whether there is an obstacle in front of it.
 
-**Solution:** classic feature extraction followed by a classifier
+**Solution:** feature extraction followed by a classifier
 ([detectobstacle.py](src/images%20recognition/detectobstacle.py)):
-1. For each pixel, compute the gradient magnitude of the saturation channel by central differences:
-   `√((L(x+1,y) − L(x−1,y))² + (L(x,y+1) − L(x,y−1))²)`. An object in front of the camera creates edges, which give a
-   strong gradient.
-2. Sum it up as two features per image: the mean gradient and the variance of the gradient.
-3. Record labelled images (`0` = no obstacle, `1` = obstacle) into `csv/imgs.csv`, train a linear SVM on them
-   (a k-NN classifier was also tried), check it with a confusion matrix, then classify the live feed.
+
+1. For each interior pixel, the gradient magnitude of the saturation channel by central differences:
+   `√((L(x+1,y) − L(x−1,y))² + (L(x,y+1) − L(x,y−1))²)`. An object in front of the camera creates edges, which give
+   a strong gradient.
+2. Each image is summarised by the mean and the variance of those magnitudes (vectorised with NumPy).
+3. Labelled images (`0` = no obstacle, `1` = obstacle) are recorded to a CSV file, then a scaled linear SVM is
+   trained and checked with a confusion matrix before classifying the live feed.
+
+The first version overwrote the variance accumulator at every pixel instead of adding to it, so the second feature
+only held the last pixel's value. This exercise still needs the jusdeliens camera server, which may no longer exist.
 
 ## Known limitations
 
-- The greedy TSP heuristic is not optimal. A 2-opt pass on its output would be a cheap improvement.
-- `TSPMap` and `MyGraph` are unfinished experiments and are not used by the bots.
-- `PathFinder.solve` returns the set of explored cells rather than the path itself. The path still has to be rebuilt
-  from parent links.
-- The labels used to train the fear-factor classifiers come from hand-written rules, so the models cannot do better
-  than those rules.
+- The 2-opt/Or-opt heuristic used beyond 13 checkpoints finds a local optimum, not always the global one.
+- The combat model learns from rules, so it cannot do better than those rules: it is a faster, smoother version of
+  them, not a smarter one. Learning from played games (reinforcement learning on the virtual arena) would be the
+  next step.
+- Against several aggressive opponents the combat bot survives by fleeing once its life is low, and can stay in a
+  flee/patrol cycle until another bot engages it.
+- The virtual arena reproduces the documented protocol and the behaviour the bots rely on; rules of the original
+  server that were not documented (exact damage, ranges) are chosen values, all configurable.
+- `src/bot_de_combat/behavior_correction` is the teacher's reference material and is kept as it was.
