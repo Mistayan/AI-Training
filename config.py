@@ -7,6 +7,7 @@ explicitly with :meth:`Settings.from_env`, so modules stay importable in tests.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,9 @@ base_dir: Path = Path(__file__).resolve().parent
 class ConfigError(ValueError):
     """Raised when required settings are missing or invalid."""
 
+
+_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")
+"""Valid player and arena names: they become MQTT topic levels, so no '/', '+', '#' or spaces."""
 
 _ENV_KEYS: dict[str, str] = {
     "robot_id": "ROBOTID",
@@ -45,8 +49,10 @@ class Settings:
     verbosity: int = 3
 
     def __post_init__(self) -> None:
-        if not self.robot_id or len(self.robot_id) > 32:
-            raise ConfigError("ROBOTID must be 1 to 32 characters long")
+        if not _ID_RE.fullmatch(self.robot_id):
+            raise ConfigError(f"ROBOTID must be 1 to 32 letters, digits, '_' or '-', got {self.robot_id!r}")
+        if not _ID_RE.fullmatch(self.arena):
+            raise ConfigError(f"ARENA must be 1 to 32 letters, digits, '_' or '-', got {self.arena!r}")
         if not 0 < self.broker_port < 65536:
             raise ConfigError(f"BROKERPORT out of range: {self.broker_port}")
         if not 0 <= self.verbosity <= 4:

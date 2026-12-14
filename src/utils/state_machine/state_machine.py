@@ -50,6 +50,7 @@ class StateMachine:
         self._previous: AbcState | None = None
         self._history: deque[type[AbcState]] = deque(maxlen=history_size)
         self._entered = False  # whether the current state's on_enter ran (it needs a context)
+        self._exiting = False  # True while an on_exit hook runs
 
     def set_context(self, context: object) -> None:
         """Set the object (usually the agent) passed to the states' hooks and ``handle``."""
@@ -88,6 +89,8 @@ class StateMachine:
         Raises ``UnknownStateError`` if not registered, ``InvalidTransitionError`` if the current
         state's ``transitions`` forbid it. Exceptions raised by hooks propagate.
         """
+        if self._exiting:
+            raise StateMachineError("cannot switch state from an on_exit hook (switch from on_enter or handle)")
         new = self.get_state(state)
         old = self._actual
         if new is old:
@@ -96,7 +99,11 @@ class StateMachine:
             raise InvalidTransitionError(f"Transition {type(old).__name__} -> {type(new).__name__} is not allowed")
         _log.debug("Transition %s -> %s", type(old).__name__ if old else None, type(new).__name__)
         if old is not None and self._entered and self._context is not None:
-            old.on_exit(self._context)
+            self._exiting = True
+            try:
+                old.on_exit(self._context)
+            finally:
+                self._exiting = False
         self._previous = old
         self._actual = new
         self._history.append(type(new))

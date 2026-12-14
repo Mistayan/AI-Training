@@ -119,10 +119,12 @@ def _shots_to_kill(life: float) -> int:
 
 
 def _wins_duel(my_life: float, my_ammo: float, enemy_life: float, enemy_ammo: float) -> bool:
-    """True if, both firing every tick from the start, the enemy dies first (ties go to us: we shoot first).
+    """True if, both firing every tick, we kill the enemy before it kills us.
 
     We need ``ceil(enemy_life / FIRE_DAMAGE)`` shots and enough ammo for them; the enemy is harmless
-    if it runs out of ammo before killing us.
+    if it runs out of ammo before killing us. Equal shot counts count as a win on purpose: it assumes
+    we open fire first (we start the fight). The arena resolves shots simultaneously, so if both start
+    on the same tick, both die.
     """
     mine = _shots_to_kill(enemy_life)
     theirs = _shots_to_kill(my_life)

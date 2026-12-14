@@ -346,3 +346,6 @@ only held the last pixel's value. This exercise still needs the jusdeliens camer
 - The virtual arena reproduces the documented protocol and the behaviour the bots rely on; rules of the original
   server that were not documented (exact damage, ranges) are chosen values, all configurable.
 - `src/bot_de_combat/behavior_correction` is the teacher's reference material and is kept as it was.
+- The arena has no authentication: any MQTT client can send requests in another player's name, publish fake
+  states, or fill the player slots. It binds to localhost by default; only expose it on a network you trust. The
+  embedded amqtt broker also has no packet size limit (the mosquitto configuration caps packets at 1 MiB).

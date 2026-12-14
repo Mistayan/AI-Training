@@ -225,3 +225,24 @@ def test_initial_state_entered_when_context_set_later() -> None:
     machine.set_context(object())  # entering happens once
     machine.handle()
     assert calls == ["enter", "handle"]
+
+
+def test_switching_from_on_exit_is_refused_instead_of_recursing() -> None:
+    class Leaving(AbcState):
+        def on_exit(self, agent: object) -> None:
+            self.switch_state(Elsewhere)
+
+        def handle(self, agent: object) -> None: ...
+
+    class Target(AbcState):
+        def handle(self, agent: object) -> None: ...
+
+    class Elsewhere(AbcState):
+        def handle(self, agent: object) -> None: ...
+
+    machine = EasyStateMachine(Leaving, [Leaving, Target, Elsewhere], context=object())
+    with pytest.raises(StateMachineError, match="on_exit"):
+        machine.set_actual_state(Target)
+    assert isinstance(machine.actual_state, Leaving)
+    with pytest.raises(StateMachineError, match="on_exit"):  # guard reset: same clear error, no RecursionError
+        machine.set_actual_state(Target)

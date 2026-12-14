@@ -158,6 +158,7 @@ class _Player:
     finished: bool = False
     respawn_at: int | None = None
     protected_until: int = 0
+    loot: int = 0  # ammo left by this player when it died, until a killer collects it
     last_checked: str = ""
     checked: list[str] = field(default_factory=list)
     checked_at: list[int] = field(default_factory=list)
@@ -184,6 +185,8 @@ class Arena:
         self._info = ""
         self._winner: str | None = None
         self._n_finished = 0
+        self._dead_ids: set[str] = set()  # removed while dead without respawn: may not rejoin
+        self._last_full_warning: int | None = None  # tick of the last "arena full" warning (log throttling)
         self._grid: list[list[int]] = []
         self._checkpoints: dict[str, tuple[int, int]] = {}  # name -> (x, y), "START" first
         self._generate_map()
@@ -276,6 +279,8 @@ class Arena:
             raise ValueError(f"invalid player id {player_id!r}")
         if player_id in self._players:
             return
+        if player_id in self._dead_ids:
+            raise ArenaError(f"player {player_id} is dead and cannot rejoin (no respawn)")
         if len(self._players) >= self.config.max_players:
             raise ArenaFullError(f"arena full ({self.config.max_players} players)")
         player = _Player(player_id=player_id, created_tick=self.tick_count)
@@ -289,8 +294,10 @@ class Arena:
         logger.info("player %s joined arena %s at (%s, %s)", player_id, self.config.name, player.x, player.y)
 
     def remove_player(self, player_id: str) -> None:
-        """Remove a player. KeyError if unknown."""
-        del self._players[player_id]
+        """Remove a player. KeyError if unknown. Without respawn, a dead player may not rejoin later."""
+        player = self._players.pop(player_id)
+        if not player.alive and not self.config.respawn:
+            self._dead_ids.add(player_id)
         if self._winner == player_id:
             self._winner = None
         self._update_ranks()
@@ -373,7 +380,15 @@ class Arena:
             try:
                 self.add_player(player_id)
             except ArenaFullError as exc:
-                logger.warning("cannot add player %s: %s", player_id, exc)
+                # Attackers choose the ids, so a per-player limit does not bound this log: throttle it.
+                if self._last_full_warning is None or self.tick_count - self._last_full_warning >= 100:
+                    self._last_full_warning = self.tick_count
+                    logger.warning("cannot add player %s: %s (further refusals logged at debug level)", player_id, exc)
+                else:
+                    logger.debug("cannot add player %s: %s", player_id, exc)
+                return
+            except ArenaError as exc:
+                logger.debug("cannot add player %s: %s", player_id, exc)
                 return
         player = self._players[player_id]
         if not player.alive and not self.config.respawn:
@@ -476,9 +491,7 @@ class Arena:
         for p in players:
             if p.alive:
                 self._step(p)
-        for p in players:
-            if p.alive and p.fire and p.ammo > 0:
-                self._shoot(p)
+        self._fire_phase([p for p in players if p.alive and p.fire and p.ammo > 0])
         if self.config.respawn:
             for p in players:
                 if not p.alive and p.respawn_at is not None and self.tick_count >= p.respawn_at:
@@ -549,17 +562,33 @@ class Arena:
                 return dist, target
         return 0, None
 
-    def _shoot(self, p: _Player) -> None:
-        p.ammo -= 1
-        p.n_fire += 1
-        p.protected_until = 0  # firing ends the spawn protection
-        _, target = self._ray(p)
-        if target is None or self.tick_count < target.protected_until:
-            return  # a protected player stops the shot without damage
-        target.life -= self.config.fire_damage
-        p.n_hit += 1
-        if target.life <= 0:
-            self._kill(target, killer=p)
+    def _fire_phase(self, shooters: list[_Player]) -> None:
+        """Resolve every shot of the tick simultaneously, so the join order never decides a duel.
+
+        All shooters spend their ammo and lose their spawn shield first, then every ray is traced on the
+        positions of this tick, then damage is applied, then deaths: two players killing each other both die.
+        """
+        for p in shooters:
+            p.ammo -= 1
+            p.n_fire += 1
+            p.protected_until = 0  # firing ends the spawn protection
+        hits: list[tuple[_Player, _Player]] = []
+        for p in shooters:
+            _, target = self._ray(p)
+            if target is not None and self.tick_count >= target.protected_until:
+                hits.append((p, target))  # a protected player stops the shot without damage
+        killers: dict[str, _Player] = {}
+        for shooter, target in hits:
+            target.life -= self.config.fire_damage
+            shooter.n_hit += 1
+            if target.life <= 0:
+                killers.setdefault(target.player_id, shooter)  # first hit in join order gets the credit
+        victims = [self._players[pid] for pid in killers]
+        for victim in victims:
+            self._kill(victim, killer=None)
+        for victim in victims:
+            killer = killers[victim.player_id]
+            self._reward_kill(killer, victim, alive=killer.alive)
 
     def _kill(self, victim: _Player, killer: _Player | None) -> None:
         victim.alive = False
@@ -569,17 +598,23 @@ class Arena:
         victim.vx = victim.vy = 0
         victim.n_death += 1
         victim.respawn_at = self.tick_count + self.config.respawn_ticks if self.config.respawn else None
-        if killer is None:
-            victim.info = "you died"
-        else:
-            victim.info = f"killed by {killer.player_id}"
-            killer.n_kill += 1
-            killer.life = min(self.config.max_life, killer.life + self.config.kill_life_bonus)
-            killer.ammo = min(self.config.max_ammo, killer.ammo + victim.ammo)
-            killer.info = f"you killed {victim.player_id}"
-            self._info = f"{killer.player_id} killed {victim.player_id}"
+        victim.info = "you died"
+        victim.loot = victim.ammo
         victim.ammo = 0
+        if killer is not None:
+            self._reward_kill(killer, victim, alive=killer.alive)
         logger.info("player %s died at tick %d (%s)", victim.player_id, self.tick_count, victim.info)
+
+    def _reward_kill(self, killer: _Player, victim: _Player, alive: bool) -> None:
+        """Credit ``killer``; it gets life and the victim's ammo only if it is still alive."""
+        victim.info = f"killed by {killer.player_id}"
+        killer.n_kill += 1
+        if alive:
+            killer.life = min(self.config.max_life, killer.life + self.config.kill_life_bonus)
+            killer.ammo = min(self.config.max_ammo, killer.ammo + victim.loot)
+            killer.info = f"you killed {victim.player_id}"
+        victim.loot = 0
+        self._info = f"{killer.player_id} killed {victim.player_id}"
 
     def _update_ranks(self) -> None:
         if self.config.mode is not Mode.COMBAT:
