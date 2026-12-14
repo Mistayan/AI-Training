@@ -4,7 +4,8 @@
 *.json
 *.csv
 .idea/*
-.env*.venv/
+.env*
+.venv/
 models/
 plots/
 .pytest_cache/

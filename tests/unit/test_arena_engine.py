@@ -536,3 +536,30 @@ def test_dummy_reacts_after_its_reaction_delay() -> None:
     assert dummy.decide(arena) == {}  # 1st tick in sight: still reacting
     assert dummy.decide(arena) == {}  # 2nd tick
     assert dummy.decide(arena)["fire"] is True
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_simultaneous_lethal_shots_kill_both_whatever_the_join_order(order: tuple[str, str]) -> None:
+    arena = Arena(ArenaConfig(mode=Mode.COMBAT, columns=6, rows=1, seed=1, fire_damage=100))
+    for pid in order:
+        arena.add_player(pid)
+    arena.place_player("a", 0, 0)
+    arena.place_player("b", 3, 0)
+    arena.handle_request("a", {"dir": 0, "fire": True})
+    arena.handle_request("b", {"dir": 2, "fire": True})
+    arena.tick()
+    a, b = arena.player_state("a"), arena.player_state("b")
+    assert a["life"] == 0 and b["life"] == 0
+    assert a["nKill"] == 1 and b["nKill"] == 1
+
+
+def test_dead_player_cannot_rejoin_after_removal_without_respawn() -> None:
+    arena = Arena(ArenaConfig(mode=Mode.COMBAT, columns=6, rows=3, seed=1))
+    arena.add_player("ghost")
+    arena.handle_request("ghost", {"die": True})
+    arena.tick()
+    arena.remove_player("ghost")
+    arena.handle_request("ghost", {"ping": True})  # e.g. after the server's idle timeout
+    assert not arena.has_player("ghost")
+    with pytest.raises(ArenaError):
+        arena.add_player("ghost")
