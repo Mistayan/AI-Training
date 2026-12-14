@@ -32,6 +32,14 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--seed", type=int, default=None, help="random seed (map, spawns, dummies)")
     g.add_argument("--tick", type=float, default=0.1, help="seconds per tick")
     g.add_argument("--respawn", action="store_true", help="dead players respawn (combat)")
+    g.add_argument(
+        "--spawn-protection",
+        type=int,
+        default=50,
+        metavar="TICKS",
+        help="ticks of invulnerability after (re)spawning, ended by firing; covers the ~3 s a pytactx client "
+        "needs to connect",
+    )
     g.add_argument("--dummies", type=int, default=0, metavar="N", help="built-in server-driven opponents")
     g.add_argument("--idle-timeout", type=float, default=30.0, help="remove players silent for this many seconds")
     n = p.add_argument_group("network")
@@ -71,6 +79,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             wall_density=args.walls,
             seed=args.seed,
             respawn=args.respawn,
+            spawn_protection_ticks=args.spawn_protection,
             tick_seconds=args.tick,
         )
         arena = Arena(config)

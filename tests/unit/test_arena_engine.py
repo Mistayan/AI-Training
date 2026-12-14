@@ -505,3 +505,34 @@ def test_config_validation():
     assert ArenaConfig(mode="race").mode is Mode.RACE  # type: ignore[arg-type]
     with pytest.raises(ArenaError):
         Arena(ArenaConfig(mode=Mode.RACE, columns=2, rows=2, n_checkpoints=10))
+
+
+def test_spawn_protection_blocks_damage_until_it_expires_or_the_player_fires() -> None:
+    arena = Arena(ArenaConfig(mode=Mode.COMBAT, columns=10, rows=3, seed=1, spawn_protection_ticks=3))
+    arena.add_player("shooter")
+    arena.add_player("target")
+    arena.place_player("shooter", 0, 1)
+    arena.place_player("target", 3, 1)
+    assert arena.player_state("target")["powerUps"]["shield"][1] == 3
+    arena.handle_request("shooter", {"dir": 0, "fire": True})
+    arena.tick()  # the shooter fires (losing its own shield), the target is still protected
+    assert arena.player_state("target")["life"] == 100
+    assert arena.player_state("shooter")["powerUps"] == {}
+    for _ in range(3):
+        arena.tick()
+    assert arena.player_state("target")["life"] < 100
+    assert arena.player_state("target")["powerUps"] == {}
+
+
+def test_dummy_reacts_after_its_reaction_delay() -> None:
+    from arena.dummies import DummyBot
+
+    arena = Arena(ArenaConfig(mode=Mode.COMBAT, columns=10, rows=3, seed=1))
+    arena.add_player("dummy")
+    arena.add_player("enemy")
+    arena.place_player("dummy", 0, 1)
+    arena.place_player("enemy", 3, 1)
+    dummy = DummyBot("dummy", seed=1, move_chance=0.0, reaction_ticks=2)
+    assert dummy.decide(arena) == {}  # 1st tick in sight: still reacting
+    assert dummy.decide(arena) == {}  # 2nd tick
+    assert dummy.decide(arena)["fire"] is True

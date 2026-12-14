@@ -69,9 +69,17 @@ class BaseAgent(Agent):
         :meth:`stop` is called, or ``max_updates`` updates were made."""
         self._running = True
         count = 0
+        reason = "stop() called"
         try:
-            while self._running and self.life > 0 and self.isConnectedToArena():
+            while self._running:
+                if self.life <= 0:
+                    reason = "dead"
+                    break
+                if not self.isConnectedToArena():
+                    reason = "disconnected from the arena"
+                    break
                 if max_updates is not None and count >= max_updates:
+                    reason = f"{max_updates} updates done"
                     break
                 started = time.monotonic()
                 self.update(False)
@@ -79,7 +87,8 @@ class BaseAgent(Agent):
                 time.sleep(max(0.0, period - (time.monotonic() - started)))
         finally:
             self._running = False
-        _log.info("%s stopped after %d updates (life=%s)", self.settings.robot_id, count, self.life)
+        level = logging.WARNING if reason == "disconnected from the arena" else logging.INFO
+        _log.log(level, "%s stopped after %d updates: %s (life=%s)", self.settings.robot_id, count, reason, self.life)
 
     def stop(self) -> None:
         """Ask :meth:`go` to return after the current update."""
