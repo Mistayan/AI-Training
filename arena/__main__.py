@@ -61,6 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="print an ASCII view every N ticks (default N: 10)",
     )
+    o.add_argument("--gui", action="store_true", help="open the real-time MQTT graphical viewer window")
     o.add_argument("-v", "--verbose", action="count", default=0, help="-v: INFO, -vv: DEBUG")
     return p
 
@@ -119,11 +120,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         flush=True,
     )
     try:
+        if args.gui:
+            from arena.viewer import ViewerSettings, run_viewer
+
+            server.start()
+            return run_viewer(
+                ViewerSettings(
+                    host=connect_host,
+                    port=args.port,
+                    arena=args.arena,
+                    username=args.username,
+                    password=args.password,
+                    fire_range=config.fire_range,
+                    view_range=config.view_range,
+                )
+            )
         server.run_forever()
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:
+        if args.gui:
+            server.stop()
         if broker is not None:
             broker.stop()
     return 0

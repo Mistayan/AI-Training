@@ -237,7 +237,9 @@ class EmbeddedBroker:            # amqtt in a background thread with its own asy
     def start(self, timeout: float = 5.0) -> None; def stop(self) -> None; context manager
 # arena/__main__.py — CLI: python -m arena [--mode race|combat] [--arena NAME] [--host] [--port]
 #   [--embedded-broker] [--columns] [--rows] [--checkpoints] [--walls] [--seed] [--tick] [--respawn]
-#   [--dummies N] [--render]
+#   [--dummies N] [--render] [--gui]
+# arena/viewer.py — read-only MQTT Tkinter viewer:
+#   ArenaStateStore, ArenaSubscriber, ArenaViewerApp, ViewerSettings, resolve_settings, CLI python -m arena.viewer
 ```
 
 ## 6. Combat decision model — `src/bot_de_combat/training.py`

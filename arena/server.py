@@ -37,7 +37,7 @@ def player_request_topic(arena: str, player_id: str = "+") -> str:
     return f"ludx/clients/request/{arena}/{player_id}"
 
 
-def player_state_topic(arena: str, player_id: str) -> str:
+def player_state_topic(arena: str, player_id: str = "+") -> str:
     return f"ludx/clients/state/{arena}/{player_id}"
 
 
@@ -318,9 +318,7 @@ class ArenaServer:
             self._expire_idle(now)
             self._rate.prune(now)
             arena_payload = _dumps(self.arena.arena_state())
-            player_payloads = [
-                (pid, _dumps(self.arena.player_state(pid))) for pid in self.arena.players() if pid not in self._dummies
-            ]
+            player_payloads = [(pid, _dumps(self.arena.player_state(pid))) for pid in self.arena.players()]
             frame = None
             if self.render_every > 0 and self.arena.tick_count % self.render_every == 0:
                 frame = render_ascii(self.arena)
